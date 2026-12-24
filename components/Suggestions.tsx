@@ -1,19 +1,20 @@
 "use client";
-import { Check, CloudRain, MapPin, RefreshCw, Save, Thermometer, WifiOff } from "lucide-react";
+import { Check, CloudRain, MapPin, RefreshCw, Save, Thermometer, WifiOff, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { suggest } from "@/lib/suggest";
+import { planWeek, suggest } from "@/lib/suggest";
 import { OCCASIONS, type DayWeather, type Item, type Occasion } from "@/lib/types";
 import { fetchWeather, getPlace, savedDay, searchPlace } from "@/lib/weather";
 import Photo from "./Photo";
 
 const MANUAL: Record<string, DayWeather> = { Calor: { min: 17, max: 27, rain: 0 }, Templado: { min: 12, max: 20, rain: 10 }, Frío: { min: 3, max: 12, rain: 20 }, Lluvia: { min: 8, max: 16, rain: 90 } };
 
-interface Props { items: Item[]; onWear: (ids: string[]) => Promise<void>; onSave: (items: Item[]) => Promise<void> }
+interface Props { items: Item[]; pinned: string | null; onUnpin: () => void; onWear: (ids: string[]) => Promise<void>; onSave: (items: Item[]) => Promise<void> }
 
-export default function Suggestions({ items, onWear, onSave }: Props) {
+export default function Suggestions({ items, pinned, onUnpin, onWear, onSave }: Props) {
   const [offset, setOffset] = useState(0);
   const [manual, setManual] = useState<string | null>(null);
   const [occasion, setOccasion] = useState<Occasion>("Casual");
+  const [week, setWeek] = useState(false);
   const [skip, setSkip] = useState(0);
   const [status, setStatus] = useState<"cargando" | "ok" | "sin">("cargando");
   const [msg, setMsg] = useState("");
@@ -36,8 +37,12 @@ export default function Suggestions({ items, onWear, onSave }: Props) {
   const result = useMemo(() => {
     if (!key) return null;
     const [min, max, rain] = key.split("/").map(Number);
-    return suggest(items, { min, max, rain }, occasion, now, 12);
-  }, [items, key, occasion, now]);
+    return suggest(items, { min, max, rain }, occasion, now, 12, pinned ?? undefined);
+  }, [items, key, occasion, now, pinned]);
+  const fixed = items.find((i) => i.id === pinned);
+  const showWeek = week && !manual && !fixed;
+  const forecast = showWeek && status !== "cargando" ? [0, 1, 2, 3, 4, 5, 6].flatMap((n) => { const d = savedDay(n)?.day; return d ? [{ n, d }] : []; }) : [];
+  const plan = planWeek(items, forecast.map((f) => f.d), occasion, now);
   const list = result?.suggestions ?? [];
   const page = list.length ? Array.from({ length: Math.min(3, list.length) }, (_, i) => list[(skip + i) % list.length]) : [];
 
@@ -81,7 +86,8 @@ export default function Suggestions({ items, onWear, onSave }: Props) {
 
       <div className="flex flex-wrap gap-x-6 gap-y-3">
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Día o clima">
-          {["Hoy", "Mañana"].map((d, i) => <button key={d} className="chip" aria-pressed={!manual && offset === i} onClick={() => { setManual(null); setOffset(i); setSkip(0); }}>{d}</button>)}
+          {["Hoy", "Mañana"].map((d, i) => <button key={d} className="chip" aria-pressed={!manual && !showWeek && offset === i} onClick={() => { setManual(null); setWeek(false); setOffset(i); setSkip(0); }}>{d}</button>)}
+          <button className="chip" aria-pressed={showWeek} onClick={() => { setManual(null); setOffset(0); setWeek(true); onUnpin(); }}>Semana</button>
           <Thermometer size={16} className="text-suave" aria-hidden />
           {Object.keys(MANUAL).map((m) => <button key={m} className="chip" aria-pressed={manual === m} onClick={() => { setManual(m); setSkip(0); }}>{m}</button>)}
         </div>
@@ -90,20 +96,32 @@ export default function Suggestions({ items, onWear, onSave }: Props) {
         </div>
       </div>
 
+      {fixed && (
+        <div className="flex items-center gap-3 rounded-2xl border border-linea bg-white p-2 pr-3">
+          <Photo blob={fixed.photo} alt="" className="size-12 rounded-xl" />
+          <p className="mr-auto text-sm">Combinando con <strong className="font-medium">{fixed.name}</strong></p>
+          <button className="btn2" onClick={onUnpin}><X size={16} />Quitar</button>
+        </div>
+      )}
+
       {result && result.missing.length > 0 && <p className="rounded-2xl border border-linea bg-white p-4 text-sm">{list.length ? "Para mejores conjuntos te falta agregar " : "Para poder sugerirte un conjunto, agrega "}{result.missing.join(", ")}.</p>}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {page.map((s) => <Card key={s.items.map((i) => i.id).join()} s={s} onWear={onWear} onSave={onSave} />)}
+        {showWeek ? forecast.map(({ n, d }, i) => {
+          const s = plan[i], date = new Date(now + n * 86_400_000).toLocaleDateString("es-PE", { weekday: "long", day: "numeric" });
+          return s && <Card key={n + s.items.map((x) => x.id).join()} s={s} title={n === 0 ? "Hoy" : n === 1 ? "Mañana" : date} detail={`${d.max}° / ${d.min}° · ${d.rain} % de lluvia`} onWear={n === 0 ? onWear : undefined} onSave={onSave} />;
+        }) : page.map((s) => <Card key={s.items.map((i) => i.id).join()} s={s} onWear={onWear} onSave={onSave} />)}
       </div>
-      {list.length > 3 && <button className="btn2" onClick={() => setSkip((n) => (n + 3) % list.length)}><RefreshCw size={16} />Ver otras opciones</button>}
+      {!showWeek && list.length > 3 && <button className="btn2" onClick={() => setSkip((n) => (n + 3) % list.length)}><RefreshCw size={16} />Ver otras opciones</button>}
     </div>
   );
 }
 
-function Card({ s, onWear, onSave }: { s: { items: Item[]; reasons: string[] } } & Pick<Props, "onWear" | "onSave">) {
+function Card({ s, title, detail, onWear, onSave }: { s: { items: Item[]; reasons: string[] }; title?: string; detail?: string; onWear?: Props["onWear"]; onSave: Props["onSave"] }) {
   const [saved, setSaved] = useState(false);
   return (
     <article className="flex flex-col rounded-3xl border border-linea bg-white p-4">
+      {title && <div className="mb-3 flex items-baseline justify-between gap-2"><h2 className="font-medium first-letter:uppercase">{title}</h2><p className="text-xs text-suave tabular-nums">{detail}</p></div>}
       <div className="grid grid-cols-2 gap-2">
         {s.items.map((i, n) => (
           <figure key={i.id} className={s.items.length % 2 && n === 0 ? "col-span-2" : ""}>
@@ -114,8 +132,8 @@ function Card({ s, onWear, onSave }: { s: { items: Item[]; reasons: string[] } }
       </div>
       <ul className="my-3 space-y-1 text-sm">{s.reasons.map((r) => <li key={r} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-pino2" />{r}</li>)}</ul>
       <div className="mt-auto flex flex-wrap gap-2">
-        <button className="btn flex-1" onClick={() => onWear(s.items.map((i) => i.id))}>Me lo pongo</button>
-        <button className="btn2" disabled={saved} onClick={() => onSave(s.items).then(() => setSaved(true))}><Save size={16} />{saved ? "Guardado" : "Guardar"}</button>
+        {onWear && <button className="btn flex-1" onClick={() => onWear(s.items.map((i) => i.id))}>Me lo pongo</button>}
+        <button className={`btn2 ${onWear ? "" : "flex-1"}`} disabled={saved} onClick={() => onSave(s.items).then(() => setSaved(true))}><Save size={16} />{saved ? "Guardado" : "Guardar"}</button>
       </div>
     </article>
   );

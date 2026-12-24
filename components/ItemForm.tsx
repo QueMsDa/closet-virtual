@@ -1,18 +1,17 @@
 "use client";
-import { Camera, Trash2 } from "lucide-react";
+import { Camera, Sparkles, Trash2, WashingMachine } from "lucide-react";
 import { useState } from "react";
 import { COLOR_NAMES } from "@/lib/colors";
 import { processPhoto } from "@/lib/photo";
-import { CATEGORIES, OCCASIONS, type Category, type Item, type Occasion, type Warmth } from "@/lib/types";
+import { autoName, CATEGORIES, defaultWarmth, OCCASIONS, type Category, type Item, type Occasion, type Warmth } from "@/lib/types";
 import Modal from "./Modal";
 import Photo from "./Photo";
 
 const WARMTH: [Warmth, string][] = [[1, "Fresca"], [2, "Intermedia"], [3, "Abrigada"]];
-const DEFAULT_WARMTH: Partial<Record<Category, Warmth>> = { Remeras: 1, Shorts: 1, Vestidos: 1, Buzos: 3, Abrigos: 3 };
 
-interface Props { item: Item | null; onClose: () => void; onSave: (i: Item) => Promise<void>; onDelete: (id: string) => Promise<void> }
+interface Props { item: Item | null; onClose: () => void; onSave: (i: Item) => Promise<void>; onDelete: (id: string) => Promise<void>; onMany: (f: File[]) => void; onCombine: (i: Item) => void; onWash: (i: Item) => void }
 
-export default function ItemForm({ item, onClose, onSave, onDelete }: Props) {
+export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCombine, onWash }: Props) {
   const [photo, setPhoto] = useState<Blob | null>(item?.photo ?? null);
   const [name, setName] = useState(item?.name ?? "");
   const [category, setCategory] = useState<Category>(item?.category ?? "Remeras");
@@ -37,25 +36,31 @@ export default function ItemForm({ item, onClose, onSave, onDelete }: Props) {
     setBusy(true); setError("");
     try {
       await onSave({
-        id: item?.id ?? crypto.randomUUID(), name: name.trim() || `${category} ${color.toLowerCase()}`, category, color, warmth, occasions, photo,
-        favorite: item?.favorite ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, createdAt: item?.createdAt ?? Date.now(),
+        id: item?.id ?? crypto.randomUUID(), name: name.trim() || autoName(category, color), category, color, warmth, occasions, photo,
+        favorite: item?.favorite ?? false, washing: item?.washing ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, createdAt: item?.createdAt ?? Date.now(),
       });
     } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
   }
 
   return (
     <Modal title={item ? "Editar prenda" : "Agregar prenda"} onClose={onClose}>
+      {item && (
+        <div className="mb-4 grid grid-cols-2 gap-2">
+          {!["Otro"].includes(item.category) && <button type="button" className="btn2" onClick={() => onCombine(item)}><Sparkles size={16} />Combinar</button>}
+          <button type="button" className="btn2" aria-pressed={!!item.washing} onClick={() => onWash(item)}><WashingMachine size={16} />{item.washing ? "Ya está limpia" : "En lavado"}</button>
+        </div>
+      )}
       <form onSubmit={submit} className="space-y-4">
         <label className="flex h-52 w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed border-linea bg-white text-sm text-suave focus-within:border-pino2 hover:border-pino2">
-          {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />{busy ? "Preparando la foto…" : "Elige o toma una foto"}</>}
-          <input type="file" accept="image/*,.heic,.heif" className="sr-only" onChange={(e) => choose(e.target.files?.[0])} />
+          {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />{busy ? "Preparando la foto…" : item ? "Cambiar la foto" : "Elige una o varias fotos"}</>}
+          <input type="file" accept="image/*,.heic,.heif" multiple={!item} className="sr-only" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length > 1) onMany(f); else choose(f[0]); }} />
         </label>
         <label className="block text-sm font-medium">Nombre (opcional)
           <input className="campo mt-1 font-normal" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Ej.: camisa celeste de lino" />
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="block text-sm font-medium">Tipo
-            <select className="campo mt-1 font-normal" value={category} onChange={(e) => { const c = e.target.value as Category; setCategory(c); setWarmth(DEFAULT_WARMTH[c] ?? 2); }}>
+            <select className="campo mt-1 font-normal" value={category} onChange={(e) => { const c = e.target.value as Category; setCategory(c); setWarmth(defaultWarmth(c)); }}>
               {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
             </select>
           </label>

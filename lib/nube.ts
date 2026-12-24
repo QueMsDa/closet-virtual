@@ -1,7 +1,7 @@
 import { alCambiar, encolarTodo, meta, pendientes, recibir, setMeta, subidos, toBlob, toUrl, uno, type Entrante, type Pendiente, type S } from "./store";
 import type { Item, Outfit } from "./types";
 
-export type Estado = "iniciando" | "desconectado" | "guardando" | "guardado" | "sin_internet" | "falla";
+export type Estado = "iniciando" | "sin_nube" | "desconectado" | "guardando" | "guardado" | "sin_internet" | "falla";
 let estado: Estado = "iniciando";
 const oyentes = new Set<() => void>();
 export const leerEstado = () => estado;
@@ -69,13 +69,20 @@ async function vuelta(token: string) {
   }
 }
 
+/** Sin base de datos conectada no se ofrece la nube: la app sigue completa en el equipo. */
+let sinBase = false;
+async function sinSesion() {
+  if (!sinBase) try { await hayCuenta(); return poner("desconectado"); } catch (e) { sinBase = e instanceof ErrorNube && e.codigo === "sin_base"; }
+  poner("sin_nube");
+}
+
 let activa: Promise<void> | null = null, otra = false;
 export function sincronizar(): Promise<void> {
   if (activa) { otra = true; return activa; }
   activa = (async () => {
     try {
       const token = await meta<string>("token");
-      if (!token) return poner("desconectado");
+      if (!token) return await sinSesion();
       if ((await pendientes()).length) poner("guardando");
       do { otra = false; await vuelta(token); } while (otra);
       poner("guardado");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { suggest, neededWarmth, needsLayer } from "../lib/suggest.ts";
+import { planWeek, suggest, neededWarmth, needsLayer } from "../lib/suggest.ts";
 import { harmony, nearestColor } from "../lib/colors.ts";
 import type { Item } from "../lib/types.ts";
 
@@ -41,3 +41,27 @@ test("un buzo no se duplica como capa y no hay prendas repetidas", () => {
 });
 test("vestido funciona solo", () => assert.equal(suggest([it("Vestidos", "Negro", 1)], hot, "Fiesta", now).suggestions.length, 1));
 test("colores", () => { assert.equal(nearestColor(250, 250, 250), "Blanco"); assert.equal(nearestColor(190, 30, 40), "Rojo"); assert.equal(harmony("Rojo", "Azul"), harmony("Azul", "Rojo")); assert.ok(harmony("Negro", "Rojo") > harmony("Verde", "Rojo")); });
+test("lo que está en lavado no se sugiere", () => {
+  const c = closet(); c[7].washing = true;
+  const r = suggest(c, cold, "Casual", now);
+  assert.ok(r.missing.includes("zapatos")); for (const s of r.suggestions) assert.ok(!s.items.includes(c[7]));
+});
+test("combinar: la prenda fija sale en todos y nunca compite con otra igual", () => {
+  const c = [...closet(), it("Buzos", "Gris", 3), it("Vestidos", "Rojo", 1), it("Accesorios", "Negro", 2)];
+  for (const f of c) for (const w of [cold, hot]) {
+    const { suggestions } = suggest(c, w, "Casual", now, 5, f.id);
+    assert.ok(suggestions.length, f.category);
+    for (const s of suggestions) {
+      const k = s.items.map((i) => i.category);
+      assert.ok(s.items.includes(f), f.category); assert.equal(new Set(k).size, k.length);
+      if (k.includes("Vestidos")) assert.ok(!k.includes("Pantalones") && !k.includes("Remeras"));
+    }
+  }
+});
+test("semana: un conjunto por día, sin repetir combinación ni tocar los datos", () => {
+  const c = closet(), before = JSON.stringify(c), days = [cold, cold, hot, hot, cold, hot, cold], p = planWeek(c, days, "Casual", now);
+  assert.equal(p.length, 7); assert.ok(p.every(Boolean)); assert.equal(JSON.stringify(c), before);
+  assert.ok(new Set(p.map((s) => s!.items.map((i) => i.id).sort().join())).size >= 6);
+  for (const s of p) for (const i of s!.items) assert.ok(c.includes(i));
+  assert.deepEqual(planWeek([], days, "Casual", now), Array(7).fill(null));
+});

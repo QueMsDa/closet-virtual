@@ -1,0 +1,63 @@
+"use client";
+import { X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { COLOR_NAMES } from "@/lib/colors";
+import { processPhoto } from "@/lib/photo";
+import { autoName, CATEGORIES, defaultWarmth, type Category, type Item } from "@/lib/types";
+import Modal from "./Modal";
+import Photo from "./Photo";
+
+interface Row { id: string; photo: Blob; color: string; category: Category }
+
+/** Varias fotos a la vez: solo hay que revisar el tipo y el color de cada una. */
+export default function BulkForm({ files, onClose, onSave }: { files: File[]; onClose: () => void; onSave: (i: Item[]) => Promise<void> }) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [done, setDone] = useState(0);
+  const [failed, setFailed] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      for (const f of files) {
+        const r = await processPhoto(f).catch(() => null);
+        if (!alive) return;
+        if (r) setRows((p) => [...p, { id: crypto.randomUUID(), ...r, category: "Remeras" }]); else setFailed((p) => [...p, f.name]);
+        setDone((n) => n + 1);
+      }
+    })();
+    return () => { alive = false; };
+  }, [files]);
+
+  const edit = (id: string, v: Partial<Row>) => setRows((p) => p.map((r) => (r.id === id ? { ...r, ...v } : r)));
+  async function save() {
+    setBusy(true); setError("");
+    const now = Date.now();
+    try {
+      await onSave(rows.map((r, n) => ({ ...r, name: autoName(r.category, r.color), warmth: defaultWarmth(r.category), occasions: ["Casual"], favorite: false, worn: 0, lastWorn: null, createdAt: now - n })));
+    } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
+  }
+  const loading = done < files.length;
+
+  return (
+    <Modal title={`Agregar ${files.length} prendas`} onClose={onClose}>
+      <p className="mb-3 text-sm text-suave">{loading ? `Preparando foto ${done + 1} de ${files.length}…` : "Revisa el tipo y el color. Lo demás lo puedes cambiar después."}</p>
+      <ul className="space-y-2">
+        {rows.map((r, n) => (
+          <li key={r.id} className="flex items-center gap-3 rounded-2xl border border-linea bg-white p-2">
+            <Photo blob={r.photo} alt={`Foto ${n + 1}`} className="size-20 shrink-0 rounded-xl" />
+            <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
+              <select aria-label={`Tipo de la foto ${n + 1}`} className="campo !py-2" value={r.category} onChange={(e) => edit(r.id, { category: e.target.value as Category })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+              <select aria-label={`Color de la foto ${n + 1}`} className="campo !py-2" value={r.color} onChange={(e) => edit(r.id, { color: e.target.value })}>{COLOR_NAMES.map((c) => <option key={c}>{c}</option>)}</select>
+            </div>
+            <button type="button" aria-label={`Quitar la foto ${n + 1}`} className="rounded-full p-2 text-suave hover:bg-lino" onClick={() => setRows((p) => p.filter((x) => x.id !== r.id))}><X size={16} /></button>
+          </li>
+        ))}
+      </ul>
+      {failed.length > 0 && <p role="alert" className="mt-3 text-sm text-red-700">No se pudo leer: {failed.join(", ")}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+      <div className="sticky -bottom-5 -mx-1 bg-lino px-1 py-3 sm:-bottom-6"><button className="btn w-full py-3" disabled={busy || loading || !rows.length} onClick={save}>{loading ? "Un momento…" : rows.length === 1 ? "Guardar 1 prenda" : `Guardar ${rows.length} prendas`}</button></div>
+    </Modal>
+  );
+}

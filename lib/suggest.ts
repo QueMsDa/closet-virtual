@@ -28,8 +28,16 @@ function itemScore(i: Item, need: number, occasion: Occasion, now: number): numb
   return s;
 }
 
-export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Date.now(), count = 3): { suggestions: Suggestion[]; missing: string[] } {
-  const need = neededWarmth(w), layer = needsLayer(w);
+export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Date.now(), count = 3, fixedId?: string): { suggestions: Suggestion[]; missing: string[] } {
+  // Prenda fija: ocupa su lugar en todos los conjuntos. Un buzo va como capa si hay algo para llevar debajo.
+  const fixed = all.find((i) => i.id === fixedId);
+  all = all.filter((i) => !i.washing || i === fixed);
+  const slot = (i: Item) => (i.category === "Buzos" && !all.some((x) => TOPS.includes(x.category)) ? "arriba" : ["Abrigos", "Buzos"].includes(i.category) ? "capa" : TOPS.includes(i.category) ? "arriba" : BOTTOMS.includes(i.category) ? "abajo" : i.category);
+  if (fixed) {
+    const s = slot(fixed);
+    all = all.filter((i) => i === fixed || (slot(i) !== s && !(i.category === "Vestidos" && (s === "arriba" || s === "abajo")) && !(s === "Vestidos" && (slot(i) === "arriba" || slot(i) === "abajo"))));
+  }
+  const need = neededWarmth(w), layer = needsLayer(w) || (!!fixed && slot(fixed) === "capa");
   const pick = (cats: string[], n: number) =>
     all.filter((i) => cats.includes(i.category))
       .map((i) => ({ i, s: itemScore(i, need, occasion, now) }))
@@ -40,8 +48,9 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
 
   const missing: string[] = [];
   const upper = tops.length ? tops : sweaters;
-  if (!upper.length && !dresses.length) missing.push("una remera o camisa");
-  if (!bottoms.length && !dresses.length) missing.push("un pantalón o short");
+  const dressed = fixed?.category === "Vestidos";
+  if (!dressed && !upper.length && !dresses.length) missing.push("una remera o camisa");
+  if (!dressed && !bottoms.length && !dresses.length) missing.push("un pantalón o short");
   if (!shoes.length) missing.push("zapatos");
   if (layer && !coats.length && !sweaters.length) missing.push("un abrigo o buzo");
 
@@ -81,6 +90,25 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
     if (out.every((o) => o.items.filter((i) => c.items.includes(i)).length <= maxShared)) out.push(c);
   }
   const extra = extras[0];
-  if (extra && extra.s > 2) for (const s of out) s.items = [...s.items, extra.i];
+  if (extra && (extra.s > 2 || extra.i === fixed)) for (const s of out) s.items = [...s.items, extra.i];
   return { suggestions: out, missing };
+}
+
+/** Un conjunto por día, sin repetir combinación y dejando descansar lo ya usado en la semana. */
+export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now()): (Suggestion | null)[] {
+  let items = all;
+  const used = new Set<string>();
+  const key = (s: Suggestion) => s.items.map((i) => i.id).sort().join();
+  return days.map((d, n) => {
+    const t = now + n * DAY;
+    const { suggestions } = suggest(items, d, occasion, t, 20);
+    const s = suggestions.find((x) => !used.has(key(x))) ?? suggestions[0];
+    if (!s) return null;
+    used.add(key(s));
+    const ids = new Set(s.items.map((i) => i.id));
+    // Se devuelven las prendas originales; la fecha de uso solo cambia para calcular los días siguientes.
+    const real = { ...s, items: all.filter((i) => ids.has(i.id)).sort((a, b) => s.items.findIndex((x) => x.id === a.id) - s.items.findIndex((x) => x.id === b.id)) };
+    items = items.map((i) => (ids.has(i.id) ? { ...i, lastWorn: t } : i));
+    return real;
+  });
 }
