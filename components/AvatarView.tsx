@@ -1,10 +1,12 @@
 "use client";
-import { Camera, ChevronLeft, ChevronRight, Download, RotateCw, Save, Settings2, SlidersHorizontal } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, CloudSun, Download, RotateCw, Save, Settings2, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AVATAR, dibujar, LUGARES, PANZA, SIN_AJUSTE, ubicarCabeza, type Ajuste, type Avatar, type Capa, type Recorte } from "@/lib/avatar";
 import { cutout, portrait, processPhoto } from "@/lib/photo";
 import { guardarAjustes, guardarAvatar, leerAjustes, leerAvatar } from "@/lib/store";
+import { suggest } from "@/lib/suggest";
 import type { Item } from "@/lib/types";
+import { savedDay } from "@/lib/weather";
 import Modal from "./Modal";
 
 /** En la app de la PC la cara puede venir ya preparada en un archivo de este equipo; en la web no existe. */
@@ -19,10 +21,10 @@ async function localFace() {
   } catch { return null; }
 }
 
-interface Props { items: Item[]; closet: Item[]; onClose: () => void; onSave: (items: Item[]) => Promise<void> }
+interface Props { items: Item[]; closet: Item[]; avoid: ReadonlySet<string>; onClose: () => void; onSave: (items: Item[]) => Promise<void> }
 
 /** Probador: muestra la ropa en un muñeco con las medidas y la cara de la persona, y permite cambiarla ahí mismo. */
-export default function AvatarView({ items, closet, onClose, onSave }: Props) {
+export default function AvatarView({ items, closet, avoid, onClose, onSave }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [layers, setLayers] = useState<{ id: string; tipo: Capa["tipo"]; r: Recorte }[] | null>(null);
@@ -34,6 +36,8 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState("");
+  const [turn, setTurn] = useState(0);
+  const [tip, setTip] = useState("");
 
   // Una prenda por lugar; null = nada en ese lugar.
   const options = LUGARES.map((l) => closet.filter((i) => l.tipos.includes(i.category)));
@@ -75,7 +79,15 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
   /** Pasa a la prenda siguiente o anterior de ese lugar; entre la última y la primera queda "Nada". */
   function step(n: number, d: number) {
     const ids = [null, ...options[n].map((i) => i.id)];
-    setChosen(chosen.map((c, k) => (k === n ? ids[(ids.indexOf(c) + d + ids.length) % ids.length] : c))); setSlot(n); setSaved("");
+    setChosen(chosen.map((c, k) => (k === n ? ids[(ids.indexOf(c) + d + ids.length) % ids.length] : c))); setSlot(n); setSaved(""); setTip("");
+  }
+  /** Lo viste con una sugerencia para el clima de hoy; cada toque muestra otra. */
+  function dress() {
+    const day = savedDay(0)?.day, { suggestions: s, missing } = suggest(closet, day ?? { min: 12, max: 20, rain: 10 }, "Casual", Date.now(), 12, undefined, avoid);
+    if (!s.length) return setTip(missing.length ? `Para vestirte, agrega ${missing.join(", ")}.` : "No hay más combinaciones para hoy.");
+    const pick = s[turn % s.length];
+    setChosen(LUGARES.map((l) => pick.items.find((i) => l.tipos.includes(i.category))?.id ?? null)); setTurn(turn + 1); setSaved("");
+    setTip(`${day ? `Hoy, ${day.min}° a ${day.max}°` : "Clima templado (sin pronóstico guardado)"}: ${pick.reasons[0] ?? "buena combinación"}.`);
   }
   async function choose(f?: File) {
     if (!f) return;
@@ -99,6 +111,8 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
             <canvas ref={canvas} role="img" aria-label={`Avatar con: ${visible.map((i) => i.name).join(", ") || "ropa base"}`} className="mx-auto h-[50dvh] max-w-full object-contain" />
             {ready !== key && <p role="status" className="absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full bg-[#2b2925] px-4 py-1.5 text-sm text-white">Vistiendo al avatar…</p>}
           </div>
+          <button className="btn mt-3 w-full" onClick={dress}><CloudSun size={16} />{turn ? "Otra opción para hoy" : "Vísteme para hoy"}</button>
+          {tip && <p role="status" className="mt-2 text-center text-sm">{tip}</p>}
           <div className="mt-3 divide-y divide-linea rounded-2xl border border-linea bg-carta">
             {LUGARES.map((l, n) => options[n].length > 0 && (
               <div key={l.nombre} role="group" aria-label={l.nombre} className="flex items-center gap-1 px-1">
@@ -108,9 +122,13 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
               </div>
             ))}
           </div>
+          {avatar && worn[1] && worn[1].category !== "Vestidos" && worn[2] && (
+            <div className="mt-3 flex items-center gap-2 text-sm" role="group" aria-label={`Cómo llevar ${worn[1].name}`}><span className="mr-auto">{worn[1].category === "Camisas" ? "Camisa" : "Remera"}</span>
+              <button className="chip" aria-pressed={!avatar.dentro} onClick={() => change({ dentro: false })}>Por fuera</button><button className="chip" aria-pressed={!!avatar.dentro} onClick={() => change({ dentro: true })}>Por dentro</button></div>
+          )}
           <p className="mt-2 text-xs text-suave">Es un dibujo aproximado para ver colores y combinación; no indica la talla.{skipped.length > 0 && ` No se muestra: ${skipped.join(", ")}.`}{layers && ready === key && visible.length > layers.length && " Alguna foto no se pudo recortar."}</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <button className="btn" disabled={visible.length < 2 || saved === key} onClick={() => onSave(visible).then(() => setSaved(key), () => setError("No se pudo guardar el outfit."))}><Save size={16} />{saved === key && key ? "Guardado" : "Guardar outfit"}</button>
+            <button className="btn2" disabled={visible.length < 2 || saved === key} onClick={() => onSave(visible).then(() => setSaved(key), () => setError("No se pudo guardar el outfit."))}><Save size={16} />{saved === key && key ? "Guardado" : "Guardar outfit"}</button>
             <button className="btn2" disabled={!layers} onClick={download}><Download size={16} />Guardar imagen</button>
             <button className="btn2" aria-expanded={panel === "ajuste"} disabled={!current} onClick={() => toggle("ajuste")}><SlidersHorizontal size={16} />Ajustar prenda</button>
             <button className="btn2" aria-expanded={panel === "avatar"} onClick={() => toggle("avatar")}><Settings2 size={16} />Mi avatar</button>

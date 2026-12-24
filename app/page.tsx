@@ -297,7 +297,7 @@ export default function Home() {
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={(id) => del(id)} onWash={wash}
         onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
-      {(trying ?? (wantsAvatar && items ? [] : null)) && <AvatarView items={trying ?? []} closet={items ?? []} onClose={() => { setTrying(null); if (location.hash === "#avatar") location.hash = ""; }} onSave={(x) => saveOutfit(x.map((i) => i.id))} />}
+      {(trying ?? (wantsAvatar && items ? [] : null)) && <AvatarView items={trying ?? []} closet={items ?? []} avoid={avoid} onClose={() => { setTrying(null); if (location.hash === "#avatar") location.hash = ""; }} onSave={(x) => saveOutfit(x.map((i) => i.id))} />}
       {changing && <Cloud change onClose={() => setChanging(false)} onDone={() => { setChanging(false); setNote("Clave cambiada. Anótala"); }} />}
       {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={(ok) => { setConnecting(false); setLinked(false); refresh(); setNote(ok ? "Listo: tu ropa se guarda en la nube" : "Clave correcta, pero falta subir tu ropa"); }} />}
       {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}

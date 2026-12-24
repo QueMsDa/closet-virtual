@@ -149,7 +149,10 @@ async function cut(photo: Blob, trim = true): Promise<Recorte | null> {
     const z = whiteAround(px, w, h); mask = new Float32Array(w * h);
     // El borde de la foto mezcla prenda y blanco: se recorta un punto y se suaviza el siguiente.
     const at = (i: number, d: number) => z[i - d] || z[i + d] || z[i - d * w] || z[i + d * w];
-    for (let i = 0; i < z.length; i++) if (!z[i]) mask[i] = at(i, 1) ? 0 : at(i, 2) ? 0.6 : 1;
+    const raw = new Float32Array(w * h);
+    for (let i = 0; i < z.length; i++) if (!z[i]) raw[i] = at(i, 1) ? 0 : 1;
+    // Promedio de 3 × 3 para que el borde no salga dentado.
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; mask[i] = (raw[i - w - 1] + raw[i - w] + raw[i - w + 1] + raw[i - 1] + raw[i] + raw[i + 1] + raw[i + w - 1] + raw[i + w] + raw[i + w + 1]) / 9; }
   } else mask = (await silueta(c, px, w, h)).mask;
   if (!mask) return null;
   let x0 = w, x1 = -1, y0 = h, y1 = -1;

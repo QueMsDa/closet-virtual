@@ -1,8 +1,8 @@
-import { enderezarPantalon } from "./tipo.ts";
+import { enderezarArriba, enderezarPantalon } from "./tipo.ts";
 import type { Category } from "./types";
 
 /** Muñeco dibujado para ver la ropa puesta. Todo se guarda y se dibuja solo en este equipo. */
-export interface Avatar { alto: number; peso: number; panza: number; cara: Blob | null; piel: string }
+export interface Avatar { alto: number; peso: number; panza: number; cara: Blob | null; piel: string; /** Remera o camisa metida en el pantalón. */ dentro?: boolean }
 export const AVATAR: Avatar = { alto: 170, peso: 80, panza: 2, cara: null, piel: "#c98f6b" };
 export const PANZA = ["Sin panza", "Poca", "Media", "Mucha"];
 export const ANCHO = 700, ALTO = 1050;
@@ -64,15 +64,16 @@ function ajustar(r: Recorte, y0: number, y1: number, eje: number, escala: (y: nu
 }
 
 const derechas = new WeakMap<Recorte, Map<number, Recorte>>(), automatico = new WeakMap<Recorte, number>();
-/** La prenda con la cintura arriba. `extra` son los cuartos de vuelta que pidió la persona. */
+/** La prenda con la cintura o los hombros arriba. `extra` son los cuartos de vuelta que pidió la persona. */
 export function enderezar(r: Recorte, tipo: Category, extra = 0): Recorte {
   let auto = 0;
-  if (tipo === "Pantalones" || tipo === "Shorts") {
+  const piernas = tipo === "Pantalones" || tipo === "Shorts";
+  if (piernas || (tipo !== "Vestidos" && ARRIBA[tipo])) {
     auto = automatico.get(r) ?? -1;
     if (auto < 0) {
       const { width: w, height: h } = r.img, k = Math.max(w, h) / 120, a = Math.max(1, Math.round(w / k)), b = Math.max(1, Math.round(h / k)), f = new Float32Array(a * b);
       for (let y = 0; y < b; y++) for (let x = 0; x < a; x++) f[y * a + x] = r.alfa[Math.min(h - 1, Math.floor((y + 0.5) * k)) * w + Math.min(w - 1, Math.floor((x + 0.5) * k))] / 255;
-      auto = enderezarPantalon({ f, w: a, h: b }, tipo === "Shorts").giro; automatico.set(r, auto);
+      const v = { f, w: a, h: b }; auto = piernas ? enderezarPantalon(v, tipo === "Shorts").giro : enderezarArriba(v); automatico.set(r, auto);
     }
   }
   const n = (auto + extra) % 4;
@@ -104,7 +105,7 @@ function redondear(c: HTMLCanvasElement, fuerza: number) {
     for (const q of t) {
       // Bordes suavizados con la fila anterior: el sombreado no salta donde se juntan manga y torso.
       const v = antes.find((e) => e[0] < q[1] && e[1] > q[0]);
-      if (v) { q[2] = v[2] + (q[0] - v[2]) * 0.12; q[3] = v[3] + (q[1] - v[3]) * 0.12; }
+      if (v) { q[2] = v[2] + (q[0] - v[2]) * 0.05; q[3] = v[3] + (q[1] - v[3]) * 0.05; }
       const m = (q[2] + q[3]) / 2, r = Math.max(4, (q[3] - q[2]) / 2);
       for (let i = q[0]; i < q[1]; i++) {
         const u = Math.min(1, Math.abs(i - m) / r), z = 1 - fuerza * u ** 3, l = 9 * fuerza * (1 - u) * (i < m ? 1 : 0.4), k = (y * ANCHO + i) * 4;
@@ -169,6 +170,9 @@ function bajarMangas(c: HTMLCanvasElement, cuerpo: (y: number) => number, y0: nu
   y.drawImage(c, 0, 0); y.globalCompositeOperation = "destination-out";
   for (const { l } of giros) y.fill(lado(l, 0, 0));
   x.drawImage(t, 0, 0);
+  // Rellena con la misma tela los huequitos que quedan en la axila al girar la manga.
+  x.globalCompositeOperation = "destination-over";
+  for (const { l } of giros) { x.save(); x.beginPath(); x.rect(CX + (l > 0 ? bx - 14 : -bx - 20), y0 + 60, 34, 95); x.clip(); x.drawImage(c, l * 16, 0); x.restore(); }
   return sale;
 }
 
@@ -176,7 +180,7 @@ function bajarMangas(c: HTMLCanvasElement, cuerpo: (y: number) => number, y0: nu
 function volumen(x: CanvasRenderingContext2D, medio: (y: number) => number, fuerza: number) {
   x.save(); x.globalCompositeOperation = "source-atop";
   const r = medio(410) * 1.12, luz = x.createRadialGradient(CX - r * 0.2, 385, 0, CX, 400, r);
-  luz.addColorStop(0, `rgba(255,255,255,${0.17 * fuerza})`); luz.addColorStop(0.5, "rgba(255,255,255,0)"); luz.addColorStop(0.51, "rgba(0,0,0,0)"); luz.addColorStop(0.85, `rgba(0,0,0,${0.16 * fuerza})`); luz.addColorStop(1, "rgba(0,0,0,0)");
+  luz.addColorStop(0, `rgba(255,255,255,${0.17 * fuerza})`); luz.addColorStop(0.5, `rgba(255,255,255,${0.06 * fuerza})`); luz.addColorStop(1, "rgba(255,255,255,0)");
   x.fillStyle = luz; x.fillRect(CX - r, 400 - r, r * 2, r * 2);
   // Bajo la panza, una sombra ancha y difusa.
   x.translate(CX, 478); x.scale(1, 0.24);
@@ -217,12 +221,17 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
 
   // Ropa de arriba, ya con la forma del cuerpo.
   const arriba = tops.map(({ tipo, r, ajuste: j = SIN_AJUSTE }, n) => {
-    const o = ARRIBA[tipo]!, m = centro(r, 0.6, 0.85), cuerpo = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura * j.ancho, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
+    const o = ARRIBA[tipo]!, m = centro(r, 0.6, 0.85), dentro = !!a.dentro && !!bajo && (tipo === "Remeras" || tipo === "Camisas");
+    // Metida en el pantalón, la tela se recoge hacia la cintura.
+    const cuerpo = (y: number) => (dentro && y > 405 ? medio(Math.min(515, y)) * (1.05 + (o.holgura * j.ancho - 1.05) * Math.max(0, 1 - (y - 405) / 45)) : suelto(y)), suelto = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura * j.ancho, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
     const alto = Math.min(o.max, Math.max(o.min, (r.img.height * ancho(400)) / j.ancho)) * j.largo, y0 = 178 + j.y, c = redondear(bajarMangas(curvar(ajustar(r, y0, Math.min(ALTO, y0 + alto), m.eje, ancho), y0, cuerpo(410), 0.03 + 0.012 * a.panza), cuerpo, y0), 0.3);
     if (n < tops.length - 1) { // lo de abajo no asoma por las mangas de lo de encima
       const t = c.getContext("2d")!; t.globalCompositeOperation = "destination-in"; tronco(t, medio, 160, y0 + alto + 6, 6);
     }
-    return { c, borde: cuerpo };
+    if (dentro) { // lo que va metido no asoma por los lados del pantalón
+      const t = c.getContext("2d")!, m = cuerpo(480) + 12; t.globalCompositeOperation = "destination-out"; t.fillStyle = "#000"; t.fillRect(CX - m, 446 + (bajo.ajuste?.y ?? 0) + 14, m * 2, ALTO); t.globalCompositeOperation = "source-over";
+    }
+    return { c, borde: cuerpo, dentro };
   });
 
   // Pantalón: las piernas del muñeco siguen a las de la prenda.
@@ -231,7 +240,9 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
   if (bajo) {
     const m = centro(bajo.r, 0.12, 0.24, true), largo = bajo.tipo === "Pantalones", j = bajo.ajuste ?? SIN_AJUSTE, y0 = 446 + j.y, y1 = Math.min(ALTO, y0 + (largo ? 522 : 259) * j.largo);
     const s = (2 * cadera * 1.06 * j.ancho) / m.ancho;
-    abajo = ajustar(bajo.r, y0, y1, m.eje, (y) => (y < 515 ? (2 * Math.max(medio(y), cadera) * 1.06 * j.ancho) / m.ancho : s));
+    // La cintura de la prenda suele ser más angosta que la cadera: arriba se abre hasta cubrir el cuerpo.
+    const extremo = (y: number) => { const t = tramos(bajo.r, ((y - y0) / (y1 - y0)) * bajo.r.img.height); return t.length ? t[t.length - 1][1] - t[0][0] : m.ancho; };
+    abajo = ajustar(bajo.r, y0, y1, m.eje, (y) => (y < 530 ? Math.min(s * 1.6, Math.max(s, (2 * medio(y) * 1.07 * j.ancho) / Math.max(1, extremo(y)))) : s));
     abajo = redondear(abajo, 0.42);
     const t = tramos(bajo.r, bajo.r.img.height * 0.93);
     const paso = t.length >= 2 ? ((t[t.length - 1][0] + t[t.length - 1][1] - t[0][0] - t[0][1]) / 4) * s : t.length ? ((t[0][1] - t[0][0]) / 4) * s : tobillo;
@@ -244,10 +255,10 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
     const p = arriba.map((q) => puño(q.c, lado, h, q.borde)).filter((q) => !!q).sort((q, r) => r.largo - q.largo)[0];
     const largo = Math.max(292, p?.largo ?? 0), ang = p ? Math.max(0.16, Math.atan2(Math.abs(p.p[0] - h[0]), p.p[1] - h[1])) : 0.3 + Math.max(0, k) * 0.12;
     const ir = (d: Punto, a: number, l: number): Punto => [d[0] + lado * Math.sin(a) * l, d[1] + Math.cos(a) * l];
-    if (p && p.largo > 250) return { h, c: [(h[0] + p.p[0]) / 2, (h[1] + p.p[1]) / 2] as Punto, m: p.p, tapado: true };
+    if (p && p.largo > 250) return { h, c: [(h[0] + p.p[0]) / 2, (h[1] + p.p[1]) / 2] as Punto, m: p.p, tapado: true, larga: true };
     // Manga corta muy abierta: el brazo sale por la manga y el antebrazo cae.
     const c = ir(h, p ? ang - 0.09 : ang, p ? p.largo * 0.78 : largo * 0.46);
-    return { h, c, m: ir(c, Math.min(ang, 0.22), p ? Math.max(130, 292 - p.largo * 0.78) : largo * 0.5), tapado: !!p };
+    return { h, c, m: ir(c, Math.min(ang, 0.22), p ? Math.max(130, 292 - p.largo * 0.78) : largo * 0.5), tapado: !!p, larga: false };
   });
 
   x.clearRect(0, 0, ANCHO, ALTO);
@@ -258,7 +269,7 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
     miembro(x, [CX + l * (cadera * 0.5 + tobillo) / 2, 745], [CX + l * tobillo, 965], 33 + k * 8, 19 + k * 3, a.piel);
     if (!zapatos) pie(x, CX + l * (tobillo + 5), l, a.piel);
   }
-  for (const { h, c, m, tapado } of brazos) { if (!tapado) miembro(x, h, c, 29 + k * 6, 23 + k * 5, a.piel); miembro(x, c, m, (tapado ? 20 : 23) + k * 5, 15 + k * 2, a.piel); }
+  for (const { h, c, m, tapado, larga } of brazos) { if (larga) continue; if (!tapado) miembro(x, h, c, 29 + k * 6, 23 + k * 5, a.piel); miembro(x, c, m, (tapado ? 20 : 23) + k * 5, 15 + k * 2, a.piel); }
   const cuello = x.createLinearGradient(0, 150, 0, 205); cuello.addColorStop(0, tono(a.piel, -0.38)); cuello.addColorStop(1, a.piel);
   x.fillStyle = cuello; x.beginPath(); x.moveTo(CX - 33, 130); x.lineTo(CX + 33, 130); x.quadraticCurveTo(CX + 33, 182, CX + 62, 198); x.lineTo(CX - 62, 198); x.quadraticCurveTo(CX - 33, 182, CX - 33, 130); x.fill();
   tronco(x, medio, 186, 540);
@@ -279,8 +290,11 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
       for (const [l, x0, x1] of [[-1, 0, corte], [1, corte, w]]) x.drawImage(zapatos.r.img, x0, 0, x1 - x0, h, CX + l * (tobillo + 4) - ((x1 - x0) * s) / 2, 1016 + jy - h * s, (x1 - x0) * s, h * s);
     } else { const s = Math.min((tobillo * 2 + 130) / w, 130 / h) * ja; x.drawImage(zapatos.r.img, CX - (w * s) / 2, 1016 + jy - h * s, w * s, h * s); }
   }
-  sombra(x, true); if (abajo) x.drawImage(abajo, 0, 0);
-  if (arriba.length) { const c = lienzo(ANCHO, ALTO), t = c.getContext("2d")!; for (const q of arriba) t.drawImage(q.c, 0, 0); volumen(t, medio, fuerza); x.drawImage(c, 0, 0); }
+  const poner = (v: typeof arriba) => { if (!v.length) return; const c = lienzo(ANCHO, ALTO), t = c.getContext("2d")!; for (const q of v) t.drawImage(q.c, 0, 0); volumen(t, medio, fuerza); x.drawImage(c, 0, 0); };
+  sombra(x, true);
+  poner(arriba.filter((q) => q.dentro));
+  if (abajo) x.drawImage(abajo, 0, 0);
+  poner(arriba.filter((q) => !q.dentro));
   sombra(x, false);
 
   for (const { c, m } of brazos) { mano(x, m, Math.atan2(m[1] - c[1], m[0] - c[0]), m[0] > CX ? 1 : -1, a.piel); }

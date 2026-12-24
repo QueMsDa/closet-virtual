@@ -60,3 +60,23 @@ export function enderezarPantalon(r: Rejilla, corto = false): { giro: number; pi
   const echado = datos[1].n > datos[0].n * 1.3, [a, b] = echado ? [1, 3] : [0, 2];
   return { giro: datos[b].arriba > datos[b].abajo * 1.05 ? b : a, piernas: 0 };
 }
+
+/**
+ * Lo mismo para remeras, camisas y abrigos: las mangas nacen en los hombros y se abren hacia el ruedo. Donde se ven
+ * tres tramos (manga, torso, manga), del lado de los hombros la prenda es ancha y del otro queda solo el torso.
+ */
+export function enderezarArriba(r: Rejilla): number {
+  let v = r, giro = 0, mejor = 0;
+  for (let g = 0; g < 4; g++) {
+    if (g) v = girar(v);
+    const filas = filasDe(v), n = filas.length, ancho = (i: number) => (filas[i] ?? []).reduce((a, b) => a + b, 0);
+    let ini = -1, largo = 0;
+    for (let i = 0, a = -1; i <= n; i++) { const on = i < n && filas[i].length === 3; if (on && a < 0) a = i; else if (!on && a >= 0) { if (i - a > largo) { largo = i - a; ini = a; } a = -1; } }
+    if (largo < n * 0.04 || ini < 2) continue;
+    const hombros = ancho(ini - 2), ruedo = ancho(ini + largo + 1);
+    if (hombros <= ruedo * 1.25) continue;
+    if (!g) return 0;
+    if (largo > mejor) { mejor = largo; giro = g; }
+  }
+  return giro;
+}
