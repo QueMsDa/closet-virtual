@@ -2,7 +2,7 @@ import { nearestColor } from "./colors";
 import type { Recorte } from "./avatar";
 import { ampliar, detectar, LADO, limpiar } from "./detector";
 import { backgroundMask } from "./fondo";
-import { adivinarTipo } from "./tipo";
+import { adivinarTipo, enderezarPantalon, girar } from "./tipo";
 import type { Category } from "./types";
 
 const SIZE = 900;
@@ -46,18 +46,27 @@ export async function processPhoto(file: File): Promise<{ photo: Blob; color: st
  * Qué tan "prenda" es cada punto de la foto. El detector reconoce la prenda sobre cualquier fondo; si el
  * fondo es liso y ambos coinciden, se usa el recorte por color, que sigue mejor el borde.
  */
-async function silueta(c: HTMLCanvasElement, px: Uint8ClampedArray, w: number, h: number): Promise<{ mask: Float32Array | null; category: Category | null }> {
+async function silueta(c: HTMLCanvasElement, px: Uint8ClampedArray, w: number, h: number): Promise<{ mask: Float32Array | null; category: Category | null; turns: number }> {
   const liso = backgroundMask(px, w, h), cruda = await detectar(c), limpia = cruda && limpiar(cruda);
   const forma = limpia && ampliar(limpia, w, h);
-  const category = limpia && adivinarTipo(limpia, w, h, LADO);
-  if (!liso) return { mask: forma, category };
+  let category = limpia && adivinarTipo(limpia, w, h, LADO), turns = 0;
+  // Un pantalón fotografiado de cabeza o echado también se reconoce, y la foto se guarda derecha.
+  if (limpia) {
+    const p = enderezarPantalon({ f: limpia, w: LADO, h: LADO });
+    if (p.giro && p.piernas > 0.6) {
+      let v = { f: limpia as ArrayLike<number>, w: LADO, h: LADO }; for (let i = 0; i < p.giro; i++) v = girar(v);
+      const t = adivinarTipo(v.f as Float32Array, p.giro % 2 ? h : w, p.giro % 2 ? w : h, LADO);
+      if (t === "Pantalones" || t === "Shorts") { category = t; turns = p.giro; }
+    }
+  }
+  if (!liso) return { mask: forma, category, turns };
   if (forma) {
     let ambos = 0, alguno = 0;
     for (let i = 0; i < forma.length; i++) { const a = forma[i] > 0.5, b = !liso[i]; if (a && b) ambos++; if (a || b) alguno++; }
-    if (ambos / alguno < 0.97) return { mask: forma, category };
-    return { mask: forma.map((v, i) => (v > 0 && !liso[i] ? 1 : 0)), category }; // lo que está lejos de la prenda se descarta
+    if (ambos / alguno < 0.97) return { mask: forma, category, turns };
+    return { mask: forma.map((v, i) => (v > 0 && !liso[i] ? 1 : 0)), category, turns }; // lo que está lejos de la prenda se descarta
   }
-  return { mask: Float32Array.from(liso, (v) => 1 - v), category };
+  return { mask: Float32Array.from(liso, (v) => 1 - v), category, turns };
 }
 
 /** Deja la prenda sobre blanco y centrada. Devuelve null si no se distingue la prenda. */
@@ -66,7 +75,7 @@ export async function removeBackground(photo: Blob): Promise<{ photo: Blob; colo
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const x = c.getContext("2d", { willReadFrequently: true })!;
   x.drawImage(bmp, 0, 0); bmp.close();
-  const img = x.getImageData(0, 0, w, h), px = img.data, { mask, category } = await silueta(c, px, w, h);
+  const img = x.getImageData(0, 0, w, h), px = img.data, { mask, category, turns } = await silueta(c, px, w, h);
   if (!mask) return null;
   const votes: Record<string, number> = {};
   let x0 = w, x1 = 0, y0 = h, y1 = 0;
@@ -89,7 +98,8 @@ export async function removeBackground(photo: Blob): Promise<{ photo: Blob; colo
   const y = o.getContext("2d")!;
   y.fillStyle = "#fff"; y.fillRect(0, 0, o.width, o.height);
   y.drawImage(c, x0, y0, cw, ch, Math.round((o.width - cw) / 2), Math.round((o.height - ch) / 2), cw, ch);
-  const out = await new Promise<Blob | null>((ok) => o.toBlob(ok, "image/jpeg", 0.88));
+  let out = await new Promise<Blob | null>((ok) => o.toBlob(ok, "image/jpeg", 0.88));
+  for (let i = 0; out && i < turns; i++) out = await rotate(out);
   return out && { photo: out, color: Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Gris", category };
 }
 

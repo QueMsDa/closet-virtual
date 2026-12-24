@@ -24,3 +24,39 @@ export function adivinarTipo(f: Float32Array, ancho: number, alto: number, n: nu
   if (largo < 1.6 && parte(filas(0.1, 0.9), (t) => t.length === 2 && Math.min(...t) > Math.max(...t) * 0.55) > 0.9) return "Zapatos";
   return null;
 }
+
+export interface Rejilla { f: ArrayLike<number>; w: number; h: number }
+/** Un cuarto de vuelta en el sentido del reloj. */
+export function girar({ f, w, h }: Rejilla): Rejilla {
+  const s = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) s[x * h + (h - 1 - y)] = f[y * w + x];
+  return { f: s, w: h, h: w };
+}
+/** Tramos llenos de cada fila, solo donde hay prenda. */
+function filasDe({ f, w, h }: Rejilla) {
+  const filas: number[][] = [];
+  for (let y = 0; y < h; y++) { const t: number[] = []; let k = 0; for (let x = 0; x <= w; x++) if (x < w && f[y * w + x] > 0.5) k++; else { if (k > w * 0.03) t.push(k); k = 0; } filas.push(t); }
+  while (filas.length && !filas[0].length) filas.shift();
+  while (filas.length && !filas[filas.length - 1].length) filas.pop();
+  return filas;
+}
+
+/**
+ * Cuántos cuartos de vuelta hay que girar un pantalón para que la cintura quede arriba. Primero busca las dos
+ * piernas; si están juntas, usa que la cadera es más ancha que la parte de los tobillos.
+ */
+export function enderezarPantalon(r: Rejilla, corto = false): { giro: number; piernas: number } {
+  const vueltas = [r]; for (let i = 0; i < 3; i++) vueltas.push(girar(vueltas[i]));
+  const datos = vueltas.map((v) => {
+    const filas = filasDe(v), n = filas.length, tramo = (a: number, b: number) => filas.slice(Math.floor(n * a), Math.ceil(n * b));
+    const parte = (t: number[][], c: (x: number[]) => boolean) => t.filter(c).length / (t.length || 1);
+    const ancho = (t: number[][]) => t.reduce((s, x) => s + x.reduce((p, q) => p + q, 0), 0) / (t.length || 1);
+    const piernas = parte(tramo(0.6, 0.96), (x) => x.length === 2 && Math.min(...x) > Math.max(...x) * 0.45) * parte(tramo(0.04, 0.22), (x) => x.length === 1);
+    return { piernas, n, arriba: ancho(tramo(0.08, 0.45)), abajo: ancho(tramo(0.55, 0.92)) };
+  });
+  const mejor = datos.reduce((m, d, i) => (d.piernas > datos[m].piernas + 0.1 ? i : m), 0);
+  if (datos[mejor].piernas > 0.3) return { giro: mejor, piernas: datos[mejor].piernas };
+  if (corto) return { giro: 0, piernas: 0 };
+  const echado = datos[1].n > datos[0].n * 1.3, [a, b] = echado ? [1, 3] : [0, 2];
+  return { giro: datos[b].arriba > datos[b].abajo * 1.05 ? b : a, piernas: 0 };
+}

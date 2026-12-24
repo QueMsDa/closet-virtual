@@ -1,5 +1,5 @@
 "use client";
-import { Camera, ChevronLeft, ChevronRight, Download, Save, Settings2, SlidersHorizontal } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Download, RotateCw, Save, Settings2, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AVATAR, dibujar, LUGARES, PANZA, SIN_AJUSTE, ubicarCabeza, type Ajuste, type Avatar, type Capa, type Recorte } from "@/lib/avatar";
 import { cutout, portrait, processPhoto } from "@/lib/photo";
@@ -26,6 +26,7 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [layers, setLayers] = useState<{ id: string; tipo: Capa["tipo"]; r: Recorte }[] | null>(null);
+  const [ready, setReady] = useState<string | null>(null);
   const [fits, setFits] = useState<Record<string, Ajuste>>({});
   const [panel, setPanel] = useState<"avatar" | "ajuste" | null>(null);
   const [slot, setSlot] = useState(1);
@@ -54,7 +55,7 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
     (async () => {
       const v = [];
       for (const i of closet.filter((x) => key.split(",").includes(x.id))) { const r = await cutout(i.photo); if (r) v.push({ id: i.id, tipo: i.category, r }); }
-      if (alive) setLayers(v);
+      if (alive) { setLayers(v); setReady(key); }
     })();
     return () => { alive = false; };
   }, [key, closet]);
@@ -96,7 +97,7 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
         <>
           <div className="relative rounded-3xl bg-gradient-to-b from-white to-[#e9e6df]">
             <canvas ref={canvas} role="img" aria-label={`Avatar con: ${visible.map((i) => i.name).join(", ") || "ropa base"}`} className="mx-auto h-[50dvh] max-w-full object-contain" />
-            {!layers && <p role="status" className="absolute inset-0 grid place-items-center text-sm text-[#6b665c]">Vistiendo al avatar…</p>}
+            {ready !== key && <p role="status" className="absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full bg-[#2b2925] px-4 py-1.5 text-sm text-white">Vistiendo al avatar…</p>}
           </div>
           <div className="mt-3 divide-y divide-linea rounded-2xl border border-linea bg-carta">
             {LUGARES.map((l, n) => options[n].length > 0 && (
@@ -107,7 +108,7 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
               </div>
             ))}
           </div>
-          <p className="mt-2 text-xs text-suave">Es un dibujo aproximado para ver colores y combinación; no indica la talla.{skipped.length > 0 && ` No se muestra: ${skipped.join(", ")}.`}{layers && visible.some((i) => !layers.some((l) => l.id === i.id)) && key.split(",").length > layers.length && " Alguna foto no se pudo recortar."}</p>
+          <p className="mt-2 text-xs text-suave">Es un dibujo aproximado para ver colores y combinación; no indica la talla.{skipped.length > 0 && ` No se muestra: ${skipped.join(", ")}.`}{layers && ready === key && visible.length > layers.length && " Alguna foto no se pudo recortar."}</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button className="btn" disabled={visible.length < 2 || saved === key} onClick={() => onSave(visible).then(() => setSaved(key), () => setError("No se pudo guardar el outfit."))}><Save size={16} />{saved === key && key ? "Guardado" : "Guardar outfit"}</button>
             <button className="btn2" disabled={!layers} onClick={download}><Download size={16} />Guardar imagen</button>
@@ -120,6 +121,7 @@ export default function AvatarView({ items, closet, onClose, onSave }: Props) {
               <div className="flex flex-wrap gap-2" role="group" aria-label="Prenda para ajustar">{LUGARES.map((l, n) => worn[n] && <button key={l.nombre} className="chip" aria-pressed={worn[n].id === current.id} onClick={() => setSlot(n)}>{l.nombre}</button>)}</div>
               <Range label={`Ancho: ${Math.round(fit.ancho * 100)} %`} min={70} max={150} value={fit.ancho * 100} onChange={(v) => refit({ ancho: v / 100 })} />
               {current.category !== "Zapatos" && <Range label={`Largo: ${Math.round(fit.largo * 100)} %`} min={60} max={150} value={fit.largo * 100} onChange={(v) => refit({ largo: v / 100 })} />}
+              <button className="btn2 w-full" onClick={() => refit({ giro: ((fit.giro ?? 0) + 1) % 4 })}><RotateCw size={16} />Girar la prenda</button>
               <Range label="Subir o bajar" min={-70} max={70} value={fit.y} onChange={(v) => refit({ y: v })} />
               <button className="btn2 w-full" onClick={() => refit(null)}>Volver al ajuste automático</button>
             </div>

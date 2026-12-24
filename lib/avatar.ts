@@ -1,3 +1,4 @@
+import { enderezarPantalon } from "./tipo.ts";
 import type { Category } from "./types";
 
 /** Muñeco dibujado para ver la ropa puesta. Todo se guarda y se dibuja solo en este equipo. */
@@ -9,7 +10,7 @@ const CX = ANCHO / 2;
 
 export interface Recorte { img: HTMLCanvasElement; alfa: Uint8ClampedArray }
 /** Corrección a mano de una prenda: 1 = como salió; `y` la sube o la baja. */
-export interface Ajuste { ancho: number; largo: number; y: number }
+export interface Ajuste { ancho: number; largo: number; y: number; giro?: number }
 export const SIN_AJUSTE: Ajuste = { ancho: 1, largo: 1, y: 0 };
 export interface Capa { tipo: Category; r: Recorte; ajuste?: Ajuste }
 
@@ -43,11 +44,11 @@ function tramos({ img, alfa }: Recorte, fila: number) {
   return t;
 }
 /** Ancho y centro de la pieza central entre dos alturas (0 a 1), sin contar las mangas. */
-function centro(r: Recorte, a: number, b: number) {
+function centro(r: Recorte, a: number, b: number, entero = false) {
   const w = r.img.width, anchos: number[] = [], ejes: number[] = [];
   for (let i = 0; i <= 12; i++) {
     const t = tramos(r, (a + ((b - a) * i) / 12) * r.img.height);
-    const m = t.find(([x0, x1]) => x0 <= w / 2 && x1 >= w / 2) ?? t.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0];
+    const m = entero ? t.length && [t[0][0], t[t.length - 1][1]] : t.find(([x0, x1]) => x0 <= w / 2 && x1 >= w / 2) ?? t.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0];
     if (m) { anchos.push(m[1] - m[0]); ejes.push((m[0] + m[1]) / 2); }
   }
   return { ancho: mediana(anchos) || w, eje: mediana(ejes) || w / 2 };
@@ -59,6 +60,60 @@ function ajustar(r: Recorte, y0: number, y1: number, eje: number, escala: (y: nu
     const s = escala(y), v = ((y - y0) / (y1 - y0)) * h;
     x.drawImage(r.img, 0, Math.min(h - 1, v), w, Math.min(h / (y1 - y0) + 0.5, h - Math.min(h - 1, v)), CX - eje * s, y, w * s, 1.4);
   }
+  return c;
+}
+
+const derechas = new WeakMap<Recorte, Map<number, Recorte>>(), automatico = new WeakMap<Recorte, number>();
+/** La prenda con la cintura arriba. `extra` son los cuartos de vuelta que pidió la persona. */
+export function enderezar(r: Recorte, tipo: Category, extra = 0): Recorte {
+  let auto = 0;
+  if (tipo === "Pantalones" || tipo === "Shorts") {
+    auto = automatico.get(r) ?? -1;
+    if (auto < 0) {
+      const { width: w, height: h } = r.img, k = Math.max(w, h) / 120, a = Math.max(1, Math.round(w / k)), b = Math.max(1, Math.round(h / k)), f = new Float32Array(a * b);
+      for (let y = 0; y < b; y++) for (let x = 0; x < a; x++) f[y * a + x] = r.alfa[Math.min(h - 1, Math.floor((y + 0.5) * k)) * w + Math.min(w - 1, Math.floor((x + 0.5) * k))] / 255;
+      auto = enderezarPantalon({ f, w: a, h: b }, tipo === "Shorts").giro; automatico.set(r, auto);
+    }
+  }
+  const n = (auto + extra) % 4;
+  if (!n) return r;
+  const ya = derechas.get(r) ?? new Map<number, Recorte>(); derechas.set(r, ya);
+  if (!ya.has(n)) {
+    const { width: w, height: h } = r.img, c = lienzo(n % 2 ? h : w, n % 2 ? w : h), x = c.getContext("2d", { willReadFrequently: true })!;
+    x.translate(c.width / 2, c.height / 2); x.rotate((n * Math.PI) / 2); x.drawImage(r.img, -w / 2, -h / 2);
+    const d = x.getImageData(0, 0, c.width, c.height).data, alfa = new Uint8ClampedArray(c.width * c.height);
+    for (let i = 0; i < alfa.length; i++) alfa[i] = d[i * 4 + 3];
+    ya.set(n, { img: c, alfa });
+  }
+  return ya.get(n)!;
+}
+
+/** Curva la tela hacia abajo en el centro, como cae sobre un cuerpo redondo. */
+function curvar(c: HTMLCanvasElement, y0: number, medio: number, cuanto: number) {
+  const s = lienzo(ANCHO, ALTO), x = s.getContext("2d", { willReadFrequently: true })!, h = ALTO - y0;
+  for (let i = 0; i < ANCHO; i += 2) { const u = Math.min(1, Math.abs(i + 1 - CX) / medio); x.drawImage(c, i, y0, 2, h, i, y0, 2, h * (1 + cuanto * (1 - u * u))); }
+  return s;
+}
+/** Da volumen: cada pieza (torso, manga o pierna) se aclara al centro y se oscurece hacia sus bordes. */
+function redondear(c: HTMLCanvasElement, fuerza: number) {
+  const x = c.getContext("2d", { willReadFrequently: true })!, d = x.getImageData(0, 0, ANCHO, ALTO), p = d.data;
+  let antes: number[][] = [];
+  for (let y = 0; y < ALTO; y++) {
+    const t: number[][] = [];
+    for (let i = 0, a = -1; i <= ANCHO; i++) { const on = i < ANCHO && p[(y * ANCHO + i) * 4 + 3] > 100; if (on && a < 0) a = i; else if (!on && a >= 0) { t.push([a, i, a, i]); a = -1; } }
+    for (const q of t) {
+      // Bordes suavizados con la fila anterior: el sombreado no salta donde se juntan manga y torso.
+      const v = antes.find((e) => e[0] < q[1] && e[1] > q[0]);
+      if (v) { q[2] = v[2] + (q[0] - v[2]) * 0.12; q[3] = v[3] + (q[1] - v[3]) * 0.12; }
+      const m = (q[2] + q[3]) / 2, r = Math.max(4, (q[3] - q[2]) / 2);
+      for (let i = q[0]; i < q[1]; i++) {
+        const u = Math.min(1, Math.abs(i - m) / r), z = 1 - fuerza * u ** 3, l = 9 * fuerza * (1 - u) * (i < m ? 1 : 0.4), k = (y * ANCHO + i) * 4;
+        p[k] = p[k] * z + l; p[k + 1] = p[k + 1] * z + l; p[k + 2] = p[k + 2] * z + l;
+      }
+    }
+    antes = t;
+  }
+  x.putImageData(d, 0, 0);
   return c;
 }
 
@@ -157,13 +212,13 @@ export const sePrueba = (c: Category) => ORDEN.includes(c);
 export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImageSource | null, capas: Capa[]) {
   destino.width = ANCHO; destino.height = ALTO;
   const x = destino.getContext("2d")!, { medio, k } = silueta(a), fuerza = Math.min(1, 0.15 + a.panza * 0.25 + Math.max(0, k) * 0.2);
-  const orden = capas.filter((c) => sePrueba(c.tipo)).sort((p, q) => ORDEN.indexOf(p.tipo) - ORDEN.indexOf(q.tipo));
+  const orden = capas.filter((c) => sePrueba(c.tipo)).map((c) => ({ ...c, r: enderezar(c.r, c.tipo, c.ajuste?.giro) })).sort((p, q) => ORDEN.indexOf(p.tipo) - ORDEN.indexOf(q.tipo));
   const tops = orden.filter((c) => ARRIBA[c.tipo]), bajo = orden.find((c) => c.tipo === "Pantalones" || c.tipo === "Shorts"), zapatos = orden.find((c) => c.tipo === "Zapatos");
 
   // Ropa de arriba, ya con la forma del cuerpo.
   const arriba = tops.map(({ tipo, r, ajuste: j = SIN_AJUSTE }, n) => {
     const o = ARRIBA[tipo]!, m = centro(r, 0.6, 0.85), cuerpo = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura * j.ancho, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
-    const alto = Math.min(o.max, Math.max(o.min, (r.img.height * ancho(400)) / j.ancho)) * j.largo, y0 = 178 + j.y, c = bajarMangas(ajustar(r, y0, Math.min(ALTO, y0 + alto), m.eje, ancho), cuerpo, y0);
+    const alto = Math.min(o.max, Math.max(o.min, (r.img.height * ancho(400)) / j.ancho)) * j.largo, y0 = 178 + j.y, c = redondear(bajarMangas(curvar(ajustar(r, y0, Math.min(ALTO, y0 + alto), m.eje, ancho), y0, cuerpo(410), 0.03 + 0.012 * a.panza), cuerpo, y0), 0.3);
     if (n < tops.length - 1) { // lo de abajo no asoma por las mangas de lo de encima
       const t = c.getContext("2d")!; t.globalCompositeOperation = "destination-in"; tronco(t, medio, 160, y0 + alto + 6, 6);
     }
@@ -174,9 +229,10 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
   const cadera = medio(515);
   let tobillo = cadera * 0.56, abajo: HTMLCanvasElement | null = null;
   if (bajo) {
-    const m = centro(bajo.r, 0.12, 0.24), largo = bajo.tipo === "Pantalones", j = bajo.ajuste ?? SIN_AJUSTE, y0 = 446 + j.y, y1 = Math.min(ALTO, y0 + (largo ? 522 : 259) * j.largo);
+    const m = centro(bajo.r, 0.12, 0.24, true), largo = bajo.tipo === "Pantalones", j = bajo.ajuste ?? SIN_AJUSTE, y0 = 446 + j.y, y1 = Math.min(ALTO, y0 + (largo ? 522 : 259) * j.largo);
     const s = (2 * cadera * 1.06 * j.ancho) / m.ancho;
     abajo = ajustar(bajo.r, y0, y1, m.eje, (y) => (y < 515 ? (2 * Math.max(medio(y), cadera) * 1.06 * j.ancho) / m.ancho : s));
+    abajo = redondear(abajo, 0.42);
     const t = tramos(bajo.r, bajo.r.img.height * 0.93);
     const paso = t.length >= 2 ? ((t[t.length - 1][0] + t[t.length - 1][1] - t[0][0] - t[0][1]) / 4) * s : t.length ? ((t[0][1] - t[0][0]) / 4) * s : tobillo;
     tobillo = Math.min(cadera * 1.15, Math.max(24, largo ? paso : cadera * 0.5 + (paso - cadera * 0.5) * 1.5));
