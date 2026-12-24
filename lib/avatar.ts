@@ -8,7 +8,15 @@ export const ANCHO = 700, ALTO = 1050;
 const CX = ANCHO / 2;
 
 export interface Recorte { img: HTMLCanvasElement; alfa: Uint8ClampedArray }
-export interface Capa { tipo: Category; r: Recorte }
+/** Corrección a mano de una prenda: 1 = como salió; `y` la sube o la baja. */
+export interface Ajuste { ancho: number; largo: number; y: number }
+export const SIN_AJUSTE: Ajuste = { ancho: 1, largo: 1, y: 0 };
+export interface Capa { tipo: Category; r: Recorte; ajuste?: Ajuste }
+
+/** Lugares del cuerpo del probador; en cada uno va una prenda. */
+export const LUGARES: { nombre: string; tipos: Category[] }[] = [
+  { nombre: "Abrigo", tipos: ["Buzos", "Abrigos"] }, { nombre: "Arriba", tipos: ["Remeras", "Camisas", "Vestidos"] }, { nombre: "Abajo", tipos: ["Pantalones", "Shorts"] }, { nombre: "Zapatos", tipos: ["Zapatos"] },
+];
 
 /** Medio ancho del cuerpo a cada altura del dibujo, según el índice de masa corporal y la panza. */
 export function silueta({ alto, peso, panza }: Pick<Avatar, "alto" | "peso" | "panza">) {
@@ -68,8 +76,17 @@ function puño(c: HTMLCanvasElement, lado: 1 | -1, hombro: Punto, borde: (y: num
   return { p: [f.reduce((s, q) => s + q[0], 0) / n, f.reduce((s, q) => s + q[1], 0) / n], largo: max };
 }
 
-function miembro(x: CanvasRenderingContext2D, a: Punto, b: Punto, ra: number, rb: number) {
+/** Aclara (f > 0) u oscurece (f < 0) un color. */
+export function tono(hex: string, f: number) {
+  return "#" + [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(f > 0 ? v + (255 - v) * f : v * (1 + f)).toString(16).padStart(2, "0"); }).join("");
+}
+/** Con `piel`, el miembro se ve redondo: luz al centro y sombra en los bordes. */
+function miembro(x: CanvasRenderingContext2D, a: Punto, b: Punto, ra: number, rb: number, piel?: string) {
   const d = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  if (piel) {
+    const r = Math.max(ra, rb), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, g = x.createLinearGradient(mx + Math.sin(d) * r, my - Math.cos(d) * r, mx - Math.sin(d) * r, my + Math.cos(d) * r);
+    g.addColorStop(0, tono(piel, -0.2)); g.addColorStop(0.45, tono(piel, 0.08)); g.addColorStop(1, tono(piel, -0.2)); x.fillStyle = g;
+  }
   x.beginPath(); x.arc(a[0], a[1], ra, d + Math.PI / 2, d - Math.PI / 2); x.arc(b[0], b[1], rb, d - Math.PI / 2, d + Math.PI / 2); x.closePath(); x.fill();
 }
 function tronco(x: CanvasRenderingContext2D, medio: (y: number) => number, y0: number, y1: number, extra = 0) {
@@ -78,15 +95,57 @@ function tronco(x: CanvasRenderingContext2D, medio: (y: number) => number, y0: n
   for (let y = y1; y >= y0; y -= 4) x.lineTo(CX - medio(y) - extra, y);
   x.closePath(); x.fill();
 }
+/**
+ * En una foto extendida las mangas quedan abiertas; aquí se giran desde el hombro para que caigan.
+ * El tronco se dibuja encima, así la unión no se nota.
+ */
+function bajarMangas(c: HTMLCanvasElement, cuerpo: (y: number) => number, y0: number) {
+  const sale = lienzo(ANCHO, ALTO), x = sale.getContext("2d", { willReadFrequently: true })!, bx = cuerpo(290) - 12, px = c.getContext("2d")!.getImageData(0, 0, ANCHO, ALTO).data;
+  // El giro parte del borde de arriba del hombro, para que no quede una punta ni un hueco.
+  const tope = (l: number) => { const q = Math.round(CX + l * bx); let y = 0; while (y < 400 && px[(y * ANCHO + q) * 4 + 3] < 128) y++; return y < 400 ? y + 3 : y0 + 46; };
+  const lado = (l: 1 | -1, dentro: number, giro: number) => { const p = new Path2D(); p.moveTo(CX + l * bx, 0); p.lineTo(CX + l * bx, tope(l)); p.lineTo(CX + l * (bx - dentro), tope(l) + dentro * Math.tan(giro) + 3); p.lineTo(CX + l * (bx - dentro), 285); for (let y = 290; y <= ALTO; y += 10) p.lineTo(CX + l * (cuerpo(y) + 5 - dentro / 3), y); p.lineTo(l > 0 ? ANCHO : 0, ALTO); p.lineTo(l > 0 ? ANCHO : 0, 0); p.closePath(); return p; };
+  const giros = ([-1, 1] as const).map((l) => {
+    const py = tope(l), h: Punto = [CX + l * bx, py], p = puño(c, l, h, cuerpo);
+    return { l, py, giro: p ? Math.min(0.75, Math.max(0, Math.atan2(Math.abs(p.p[0] - h[0]), p.p[1] - h[1]) - (p.largo > 230 ? 0.32 : 0.55))) : 0 };
+  });
+  if (giros.every((g) => g.giro < 0.05)) return c;
+  for (const { l, py, giro } of giros) { x.save(); x.translate(CX + l * bx, py); x.rotate(l * giro); x.translate(-CX - l * bx, -py); x.clip(lado(l, 34, giro)); x.drawImage(c, 0, 0); x.restore(); }
+  const t = lienzo(ANCHO, ALTO), y = t.getContext("2d")!;
+  y.drawImage(c, 0, 0); y.globalCompositeOperation = "destination-out";
+  for (const { l } of giros) y.fill(lado(l, 0, 0));
+  x.drawImage(t, 0, 0);
+  return sale;
+}
+
 /** Luz y sombra de la panza sobre lo que ya está dibujado en la capa. */
 function volumen(x: CanvasRenderingContext2D, medio: (y: number) => number, fuerza: number) {
   x.save(); x.globalCompositeOperation = "source-atop";
   const r = medio(410) * 1.12, luz = x.createRadialGradient(CX - r * 0.2, 385, 0, CX, 400, r);
   luz.addColorStop(0, `rgba(255,255,255,${0.17 * fuerza})`); luz.addColorStop(0.5, "rgba(255,255,255,0)"); luz.addColorStop(0.51, "rgba(0,0,0,0)"); luz.addColorStop(0.85, `rgba(0,0,0,${0.16 * fuerza})`); luz.addColorStop(1, "rgba(0,0,0,0)");
   x.fillStyle = luz; x.fillRect(CX - r, 400 - r, r * 2, r * 2);
-  x.filter = "blur(9px)"; x.strokeStyle = `rgba(0,0,0,${0.3 * fuerza})`; x.lineWidth = 13;
-  x.beginPath(); x.ellipse(CX, 405, r * 0.72, 82, 0, Math.PI * 0.15, Math.PI * 0.85); x.stroke();
+  // Bajo la panza, una sombra ancha y difusa.
+  x.translate(CX, 478); x.scale(1, 0.24);
+  const bajo = x.createRadialGradient(0, 0, 0, 0, 0, r * 0.85); bajo.addColorStop(0, `rgba(0,0,0,${0.24 * fuerza})`); bajo.addColorStop(0.5, `rgba(0,0,0,${0.13 * fuerza})`); bajo.addColorStop(1, "rgba(0,0,0,0)");
+  x.fillStyle = bajo; x.fillRect(-r, -r, r * 2, r * 2);
   x.restore();
+}
+
+/** Sombra suave que la ropa deja sobre lo que tiene debajo. */
+function sombra(x: CanvasRenderingContext2D, on: boolean) { x.shadowColor = on ? "rgba(0,0,0,.3)" : "transparent"; x.shadowBlur = on ? 9 : 0; x.shadowOffsetY = on ? 4 : 0; }
+function mano(x: CanvasRenderingContext2D, m: Punto, d: number, l: 1 | -1, piel: string) {
+  x.save(); x.translate(m[0], m[1]); x.rotate(d); x.scale(1, l);
+  x.fillStyle = tono(piel, -0.04); x.strokeStyle = tono(piel, -0.28); x.lineWidth = 1.6; x.lineCap = "round";
+  // Con la palma hacia el cuerpo, el pulgar queda del lado de adentro.
+  x.beginPath(); x.ellipse(14, 13, 15, 6, 0.55, 0, 7); x.fill();
+  x.beginPath(); x.moveTo(-6, -14); x.bezierCurveTo(12, -20, 34, -17, 45, -8); x.bezierCurveTo(49, 0, 46, 10, 36, 12); x.bezierCurveTo(20, 17, 6, 16, -6, 14); x.closePath(); x.fill();
+  for (const y of [-7, 0, 6]) { x.beginPath(); x.moveTo(27, y); x.lineTo(43, y * 0.9); x.stroke(); }
+  x.restore();
+}
+function pie(x: CanvasRenderingContext2D, cx: number, l: number, piel: string) {
+  const g = x.createLinearGradient(0, 960, 0, 1012); g.addColorStop(0, tono(piel, -0.12)); g.addColorStop(1, tono(piel, 0.05));
+  x.fillStyle = g; x.beginPath(); x.moveTo(cx - 18, 955); x.bezierCurveTo(cx - 26, 985, cx - 32, 996, cx - 28, 1006); x.lineTo(cx + 28, 1006); x.bezierCurveTo(cx + 32, 996, cx + 26, 985, cx + 18, 955); x.closePath(); x.fill();
+  // El dedo gordo va hacia adentro.
+  [10, 7.5, 7, 6.5, 5.5].reduce((p, r) => { x.fillStyle = tono(piel, 0.04); x.beginPath(); x.arc(cx + l * (p + r), 1005, r, 0, 7); x.fill(); x.fillStyle = tono(piel, 0.35); x.beginPath(); x.ellipse(cx + l * (p + r), 1006, r * 0.5, r * 0.4, 0, 0, 7); x.fill(); return p + r * 1.72; }, -31);
 }
 
 const ARRIBA: Partial<Record<Category, { holgura: number; min: number; max: number }>> = {
@@ -102,11 +161,11 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
   const tops = orden.filter((c) => ARRIBA[c.tipo]), bajo = orden.find((c) => c.tipo === "Pantalones" || c.tipo === "Shorts"), zapatos = orden.find((c) => c.tipo === "Zapatos");
 
   // Ropa de arriba, ya con la forma del cuerpo.
-  const arriba = tops.map(({ tipo, r }, n) => {
-    const o = ARRIBA[tipo]!, m = centro(r, 0.6, 0.85), cuerpo = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
-    const alto = Math.min(o.max, Math.max(o.min, r.img.height * ancho(400))), c = ajustar(r, 178, 178 + alto, m.eje, ancho);
+  const arriba = tops.map(({ tipo, r, ajuste: j = SIN_AJUSTE }, n) => {
+    const o = ARRIBA[tipo]!, m = centro(r, 0.6, 0.85), cuerpo = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura * j.ancho, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
+    const alto = Math.min(o.max, Math.max(o.min, (r.img.height * ancho(400)) / j.ancho)) * j.largo, y0 = 178 + j.y, c = bajarMangas(ajustar(r, y0, Math.min(ALTO, y0 + alto), m.eje, ancho), cuerpo, y0);
     if (n < tops.length - 1) { // lo de abajo no asoma por las mangas de lo de encima
-      const t = c.getContext("2d")!; t.globalCompositeOperation = "destination-in"; tronco(t, medio, 160, 178 + alto + 6, 6);
+      const t = c.getContext("2d")!; t.globalCompositeOperation = "destination-in"; tronco(t, medio, 160, y0 + alto + 6, 6);
     }
     return { c, borde: cuerpo };
   });
@@ -115,9 +174,9 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
   const cadera = medio(515);
   let tobillo = cadera * 0.56, abajo: HTMLCanvasElement | null = null;
   if (bajo) {
-    const m = centro(bajo.r, 0.12, 0.24), largo = bajo.tipo === "Pantalones", y1 = largo ? 968 : 705;
-    const s = (2 * cadera * 1.06) / m.ancho;
-    abajo = ajustar(bajo.r, 446, y1, m.eje, (y) => (y < 515 ? (2 * Math.max(medio(y), cadera) * 1.06) / m.ancho : s));
+    const m = centro(bajo.r, 0.12, 0.24), largo = bajo.tipo === "Pantalones", j = bajo.ajuste ?? SIN_AJUSTE, y0 = 446 + j.y, y1 = Math.min(ALTO, y0 + (largo ? 522 : 259) * j.largo);
+    const s = (2 * cadera * 1.06 * j.ancho) / m.ancho;
+    abajo = ajustar(bajo.r, y0, y1, m.eje, (y) => (y < 515 ? (2 * Math.max(medio(y), cadera) * 1.06 * j.ancho) / m.ancho : s));
     const t = tramos(bajo.r, bajo.r.img.height * 0.93);
     const paso = t.length >= 2 ? ((t[t.length - 1][0] + t[t.length - 1][1] - t[0][0] - t[0][1]) / 4) * s : t.length ? ((t[0][1] - t[0][0]) / 4) * s : tobillo;
     tobillo = Math.min(cadera * 1.15, Math.max(24, largo ? paso : cadera * 0.5 + (paso - cadera * 0.5) * 1.5));
@@ -131,21 +190,22 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
     const ir = (d: Punto, a: number, l: number): Punto => [d[0] + lado * Math.sin(a) * l, d[1] + Math.cos(a) * l];
     if (p && p.largo > 250) return { h, c: [(h[0] + p.p[0]) / 2, (h[1] + p.p[1]) / 2] as Punto, m: p.p, tapado: true };
     // Manga corta muy abierta: el brazo sale por la manga y el antebrazo cae.
-    const c = ir(h, ang, p ? p.largo * 0.86 : largo * 0.46);
-    return { h, c, m: ir(c, Math.min(ang, 0.22), p ? Math.max(130, 292 - p.largo * 0.86) : largo * 0.5), tapado: !!p };
+    const c = ir(h, p ? ang - 0.09 : ang, p ? p.largo * 0.78 : largo * 0.46);
+    return { h, c, m: ir(c, Math.min(ang, 0.22), p ? Math.max(130, 292 - p.largo * 0.78) : largo * 0.5), tapado: !!p };
   });
 
   x.clearRect(0, 0, ANCHO, ALTO);
   x.fillStyle = "rgba(0,0,0,.13)"; x.beginPath(); x.ellipse(CX, 1012, 190, 17, 0, 0, 7); x.fill();
   x.fillStyle = a.piel;
   for (const l of [-1, 1]) {
-    miembro(x, [CX + l * cadera * 0.5, 545], [CX + l * (cadera * 0.5 + tobillo) / 2, 745], cadera * 0.47, 33 + k * 8);
-    miembro(x, [CX + l * (cadera * 0.5 + tobillo) / 2, 745], [CX + l * tobillo, 965], 33 + k * 8, 19 + k * 3);
-    if (!zapatos) { x.beginPath(); x.ellipse(CX + l * (tobillo + 7), 990, 29, 19, 0, 0, 7); x.fill(); }
+    miembro(x, [CX + l * cadera * 0.5, 545], [CX + l * (cadera * 0.5 + tobillo) / 2, 745], cadera * 0.47, 33 + k * 8, a.piel);
+    miembro(x, [CX + l * (cadera * 0.5 + tobillo) / 2, 745], [CX + l * tobillo, 965], 33 + k * 8, 19 + k * 3, a.piel);
+    if (!zapatos) pie(x, CX + l * (tobillo + 5), l, a.piel);
   }
-  for (const { h, c, m, tapado } of brazos) { if (!tapado) miembro(x, h, c, 29 + k * 6, 23 + k * 5); miembro(x, c, m, 23 + k * 5, 15 + k * 2); }
-  x.fillRect(CX - 33, 135, 66, 62);
-  tronco(x, medio, 178, 540);
+  for (const { h, c, m, tapado } of brazos) { if (!tapado) miembro(x, h, c, 29 + k * 6, 23 + k * 5, a.piel); miembro(x, c, m, (tapado ? 20 : 23) + k * 5, 15 + k * 2, a.piel); }
+  const cuello = x.createLinearGradient(0, 150, 0, 205); cuello.addColorStop(0, tono(a.piel, -0.38)); cuello.addColorStop(1, a.piel);
+  x.fillStyle = cuello; x.beginPath(); x.moveTo(CX - 33, 130); x.lineTo(CX + 33, 130); x.quadraticCurveTo(CX + 33, 182, CX + 62, 198); x.lineTo(CX - 62, 198); x.quadraticCurveTo(CX - 33, 182, CX - 33, 130); x.fill();
+  tronco(x, medio, 186, 540);
 
   // Ropa base gris, para lo que no se haya elegido.
   if (!bajo) { x.fillStyle = "#6d7278"; for (const l of [-1, 1]) miembro(x, [CX + l * cadera * 0.5, 540], [CX + l * (cadera * 0.5 + tobillo) / 2, 690], cadera * 0.51, 46 + k * 9); tronco(x, medio, 455, 560, 2); }
@@ -157,20 +217,20 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
   }
 
   if (zapatos) {
-    const { width: w, height: h } = zapatos.r.img, mitad = tramos(zapatos.r, h * 0.5), par = mitad.length === 2 && tramos(zapatos.r, h * 0.8).length === 2;
+    const { ancho: ja, y: jy } = zapatos.ajuste ?? SIN_AJUSTE, { width: w, height: h } = zapatos.r.img, mitad = tramos(zapatos.r, h * 0.5), par = mitad.length === 2 && tramos(zapatos.r, h * 0.8).length === 2;
     if (par) { // cada zapato en su pie
-      const corte = (mitad[0][1] + mitad[1][0]) / 2, s = Math.min(92 / Math.max(corte, w - corte), 150 / h);
-      for (const [l, x0, x1] of [[-1, 0, corte], [1, corte, w]]) x.drawImage(zapatos.r.img, x0, 0, x1 - x0, h, CX + l * (tobillo + 4) - ((x1 - x0) * s) / 2, 1016 - h * s, (x1 - x0) * s, h * s);
-    } else { const s = Math.min((tobillo * 2 + 130) / w, 130 / h); x.drawImage(zapatos.r.img, CX - (w * s) / 2, 1016 - h * s, w * s, h * s); }
+      const corte = (mitad[0][1] + mitad[1][0]) / 2, s = Math.min(92 / Math.max(corte, w - corte), 150 / h) * ja;
+      for (const [l, x0, x1] of [[-1, 0, corte], [1, corte, w]]) x.drawImage(zapatos.r.img, x0, 0, x1 - x0, h, CX + l * (tobillo + 4) - ((x1 - x0) * s) / 2, 1016 + jy - h * s, (x1 - x0) * s, h * s);
+    } else { const s = Math.min((tobillo * 2 + 130) / w, 130 / h) * ja; x.drawImage(zapatos.r.img, CX - (w * s) / 2, 1016 + jy - h * s, w * s, h * s); }
   }
-  if (abajo) x.drawImage(abajo, 0, 0);
+  sombra(x, true); if (abajo) x.drawImage(abajo, 0, 0);
   if (arriba.length) { const c = lienzo(ANCHO, ALTO), t = c.getContext("2d")!; for (const q of arriba) t.drawImage(q.c, 0, 0); volumen(t, medio, fuerza); x.drawImage(c, 0, 0); }
+  sombra(x, false);
 
-  x.fillStyle = a.piel;
-  for (const { c, m } of brazos) { const d = Math.atan2(m[1] - c[1], m[0] - c[0]); x.beginPath(); x.ellipse(m[0] + Math.cos(d) * 17, m[1] + Math.sin(d) * 17, 25, 17, d, 0, 7); x.fill(); }
+  for (const { c, m } of brazos) { mano(x, m, Math.atan2(m[1] - c[1], m[0] - c[0]), m[0] > CX ? 1 : -1, a.piel); }
   if (cara) x.drawImage(cara, CX - 63, 4, 126, 168);
   else {
-    x.beginPath(); x.ellipse(CX, 90, 54, 72, 0, 0, 7); x.fill();
+    x.fillStyle = a.piel; x.beginPath(); x.ellipse(CX, 90, 54, 72, 0, 0, 7); x.fill();
     x.fillStyle = "#2b211c"; x.beginPath(); x.ellipse(CX, 60, 58, 48, 0, Math.PI, 0); x.quadraticCurveTo(CX + 20, 38, CX - 58, 60); x.fill();
     for (const l of [-1, 1]) { x.beginPath(); x.arc(CX + l * 20, 88, 4.5, 0, 7); x.fill(); }
     x.strokeStyle = "#2b211c"; x.lineWidth = 3; x.lineCap = "round"; x.beginPath(); x.arc(CX, 108, 17, 0.35, Math.PI - 0.35); x.stroke();

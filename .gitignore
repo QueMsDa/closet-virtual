@@ -42,3 +42,6 @@ next-env.d.ts
 
 # copiados de node_modules al compilar
 /public/detector/ort*
+
+# fotos personales de esta PC
+/privado/

@@ -58,6 +58,7 @@ export default function Home() {
   // El enlace /#nube abre directamente la pantalla de la clave.
   const [linked, setLinked] = useState(true);
   const wantsCloud = useSyncExternalStore(watchHash, () => location.hash === "#nube", () => false) && linked && nube === "desconectado";
+  const wantsAvatar = useSyncExternalStore(watchHash, () => location.hash === "#avatar", () => false);
   const file = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => { const [i, o] = await Promise.all([all<Item>("items"), all<Outfit>("outfits")]); setItems(i); setOutfits(o); }, []);
@@ -200,8 +201,8 @@ export default function Home() {
       )}
 
       <nav className="z-10 flex gap-1 border-linea max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:border-t max-sm:bg-carta max-sm:pb-[env(safe-area-inset-bottom)] sm:mb-5 sm:border-b" aria-label="Secciones">
-        {([["prendas", "Prendas", Shirt], ["sugerencias", "Qué me pongo", CloudSun], ["outfits", "Outfits", Heart], ["resumen", "Resumen", ChartNoAxesColumn]] as const).map(([id, label, Icon]) => (
-          <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}
+        {([["prendas", "Prendas", Shirt], ["sugerencias", "Qué me pongo", CloudSun], ["avatar", "Mi avatar", UserRound], ["outfits", "Outfits", Heart], ["resumen", "Resumen", ChartNoAxesColumn]] as const).map(([id, label, Icon]) => (
+          <button key={id} onClick={() => (id === "avatar" ? setTrying([]) : setTab(id))} aria-current={tab === id ? "page" : undefined}
             className="flex items-center gap-2 border-transparent px-3 py-2.5 text-sm font-medium text-suave aria-[current]:border-marca aria-[current]:text-marca max-sm:flex-1 max-sm:flex-col max-sm:px-1 max-sm:whitespace-nowrap max-sm:gap-1 max-sm:text-xs sm:-mb-px sm:border-b-2"><Icon size={16} />{label}</button>
         ))}
       </nav>
@@ -212,7 +213,7 @@ export default function Home() {
         <Summary items={items} onOpen={setEditing} onCombine={combine} />
       ) : tab === "outfits" ? (
         <>
-          <button className="btn2 mb-4" disabled={items.length < 2} onClick={() => setBuilding("new")}><Plus size={16} />Armar outfit</button>
+          <div className="mb-4 flex flex-wrap gap-2"><button className="btn" disabled={!items.length} onClick={() => setTrying([])}><UserRound size={16} />Abrir mi probador</button><button className="btn2" disabled={items.length < 2} onClick={() => setBuilding("new")}><Plus size={16} />Armar outfit</button></div>
           {!outfits.length && <p className="text-suave">Todavía no tienes outfits. {items.length < 2 ? "Agrega al menos dos prendas para armar uno." : "Arma uno o guarda una sugerencia."}</p>}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {outfits.map((o) => (
@@ -296,7 +297,7 @@ export default function Home() {
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={(id) => del(id)} onWash={wash}
         onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
-      {trying && <AvatarView items={trying} onClose={() => setTrying(null)} />}
+      {(trying ?? (wantsAvatar && items ? [] : null)) && <AvatarView items={trying ?? []} closet={items ?? []} onClose={() => { setTrying(null); if (location.hash === "#avatar") location.hash = ""; }} onSave={(x) => saveOutfit(x.map((i) => i.id))} />}
       {changing && <Cloud change onClose={() => setChanging(false)} onDone={() => { setChanging(false); setNote("Clave cambiada. Anótala"); }} />}
       {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={(ok) => { setConnecting(false); setLinked(false); refresh(); setNote(ok ? "Listo: tu ropa se guarda en la nube" : "Clave correcta, pero falta subir tu ropa"); }} />}
       {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}

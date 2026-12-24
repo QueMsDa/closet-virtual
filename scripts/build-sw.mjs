@@ -1,7 +1,10 @@
 // Genera out/sw.js con la lista de todos los archivos, para que la app abra sin internet.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+
+// Solo en la PC: la cara del avatar está en privado/, que no se sube a GitHub ni a la web.
+if (existsSync("privado/mi-cara.png")) copyFileSync("privado/mi-cara.png", "out/mi-cara.png");
 
 const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
 // El detector (unos 8 MB) no se baja al instalar: se guarda la primera vez que se usa.

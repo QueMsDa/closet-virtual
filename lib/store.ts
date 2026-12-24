@@ -1,4 +1,4 @@
-import type { Avatar } from "./avatar";
+import type { Ajuste, Avatar } from "./avatar";
 import type { Item, Outfit } from "./types";
 
 // Todo se guarda primero en este dispositivo (IndexedDB). Cada cambio queda además en una cola
@@ -72,6 +72,8 @@ export const setMeta = (v: Record<string, unknown>) => run(["meta"], "readwrite"
 /** El avatar (con la cara) no entra a la cola de la nube ni a la copia: queda en este equipo. */
 export const leerAvatar = () => meta<Avatar>("avatar");
 export const guardarAvatar = (a: Avatar) => setMeta({ avatar: a });
+export const leerAjustes = () => meta<Record<string, Ajuste>>("ajustes");
+export const guardarAjustes = (a: Record<string, Ajuste>) => setMeta({ ajustes: a });
 /** Foto de antes de quitarle el fondo. Queda solo en este equipo, para poder volver a ella. */
 export interface Original { photo: Blob; color: string }
 export const leerOriginal = (id: string) => meta<Original>(`original:${id}`);
