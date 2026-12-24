@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { conectar, hayCuenta } from "@/lib/nube";
 import Modal from "./Modal";
 
-export default function Cloud({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export default function Cloud({ onClose, onDone }: { onClose: () => void; onDone: (ok: boolean) => void }) {
   const [exists, setExists] = useState<boolean | null>(null);
   const [pass, setPass] = useState("");
   const [again, setAgain] = useState("");
@@ -17,7 +17,7 @@ export default function Cloud({ onClose, onDone }: { onClose: () => void; onDone
     if (pass.length < 8) return setError(`La clave debe tener al menos 8 caracteres. Escribiste ${pass.length}.`);
     if (!exists && pass !== again) return setError("Las dos claves no son iguales.");
     setBusy(true); setError("");
-    try { await conectar(pass, !exists); onDone(); } catch (x) { setError((x as Error).message); setPass(""); setAgain(""); setBusy(false); }
+    try { onDone(await conectar(pass, !exists)); } catch (x) { setError((x as Error).message); setPass(""); setAgain(""); setBusy(false); }
   }
   return (
     <Modal title="Guardar en la nube" onClose={onClose}>

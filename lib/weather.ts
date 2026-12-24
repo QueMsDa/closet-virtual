@@ -10,7 +10,8 @@ function read<T>(k: string): T | null {
 export const getPlace = () => read<Place>(PLACE) ?? CUSCO;
 
 async function json(url: string) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  const corte = new AbortController(), reloj = setTimeout(() => corte.abort(), 9000);
+  const r = await fetch(url, { signal: corte.signal }).finally(() => clearTimeout(reloj));
   if (!r.ok) throw new Error("clima");
   return r.json();
 }

@@ -1,6 +1,7 @@
 "use client";
 import { ChartNoAxesColumn, CheckCheck, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Pencil, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { nuevoId } from "@/lib/id";
 import BulkForm from "@/components/BulkForm";
 import Cloud from "@/components/Cloud";
 import ItemForm from "@/components/ItemForm";
@@ -8,7 +9,7 @@ import Modal from "@/components/Modal";
 import Photo from "@/components/Photo";
 import Suggestions from "@/components/Suggestions";
 import Summary from "@/components/Summary";
-import { iniciarNube, leerEstado, oirEstado, type Estado } from "@/lib/nube";
+import { iniciarNube, leerDetalle, leerEstado, oirEstado, sincronizar, type Estado } from "@/lib/nube";
 import { all, backup, meta, put, remove, restore, setMeta } from "@/lib/store";
 import { CATEGORIES, type Category, type Item, type Outfit } from "@/lib/types";
 import { wearToday } from "@/lib/uso";
@@ -19,7 +20,7 @@ type Order = "recientes" | "mas" | "menos";
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const canSend = () => typeof navigator !== "undefined" && !!navigator.canShare?.({ files: [new File(["x"], "x.txt", { type: "text/plain" })] }) && matchMedia("(pointer: coarse)").matches;
 interface InstallEvent extends Event { prompt: () => Promise<void> }
-const NUBE: Partial<Record<Estado, string>> = { guardando: "Guardando…", guardado: "Guardado en la nube", sin_internet: "Se subirá al volver internet", llena: "La nube está llena: lo nuevo queda solo en este equipo", falla: "La nube no responde; reintentando" };
+const NUBE: Partial<Record<Estado, string>> = { guardando: "Guardando…", guardado: "Guardado en la nube", sin_internet: "Pendiente de subir", llena: "La nube está llena: lo nuevo queda solo en este equipo", falla: "No se pudo guardar en la nube" };
 const watchHash = (f: () => void) => { window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); };
 const watchNet = (f: () => void) => { window.addEventListener("online", f); window.addEventListener("offline", f); return () => { window.removeEventListener("online", f); window.removeEventListener("offline", f); }; };
 
@@ -46,6 +47,7 @@ export default function Home() {
   const [install, setInstall] = useState<InstallEvent | null>(null);
   const online = useSyncExternalStore(watchNet, () => navigator.onLine, () => true);
   const nube = useSyncExternalStore(oirEstado, leerEstado, () => "iniciando" as Estado);
+  const detail = useSyncExternalStore(oirEstado, leerDetalle, () => "");
   const [connecting, setConnecting] = useState(false);
   // El enlace /#nube abre directamente la pantalla de la clave.
   const [linked, setLinked] = useState(true);
@@ -99,7 +101,7 @@ export default function Home() {
     await put("items", ...before.map((i) => wearToday(i, now)));
     await refresh(); setNote("Anotado para hoy", async () => { await put("items", ...before); await refresh(); setNote("Quitado del historial"); });
   }
-  async function saveOutfit(ids: string[], name = "", old?: Outfit) { await put("outfits", { id: old?.id ?? crypto.randomUUID(), name: name.trim() || old?.name || `Outfit ${outfits.length + 1}`, itemIds: ids, createdAt: old?.createdAt ?? Date.now() }); await refresh(); setNote("Outfit guardado"); }
+  async function saveOutfit(ids: string[], name = "", old?: Outfit) { await put("outfits", { id: old?.id ?? nuevoId(), name: name.trim() || old?.name || `Outfit ${outfits.length + 1}`, itemIds: ids, createdAt: old?.createdAt ?? Date.now() }); await refresh(); setNote("Outfit guardado"); }
   async function exportAll(share = false) {
     const data = await backup(), name = `mi-closet-${new Date().toLocaleDateString("en-CA")}`;
     const copied = async () => { await setMeta({ copia: Date.now() }); setNeedsCopy(false); };
@@ -131,10 +133,17 @@ export default function Home() {
       <header className="flex flex-wrap items-center gap-3 py-5">
         <h1 className="mr-auto text-2xl font-semibold tracking-tight">Mi Closet</h1>
         {!online && <span className="flex items-center gap-1.5 text-sm text-suave"><WifiOff size={15} />Sin internet</span>}
-        {online && NUBE[nube] && <span className="flex max-sm:order-last max-sm:w-full items-center gap-1.5 text-sm text-suave">{nube === "falla" || nube === "llena" || nube === "sin_internet" ? <CloudOff size={15} /> : <CloudIcon size={15} />}{NUBE[nube]}</span>}
+        {online && NUBE[nube] && <span className="flex max-sm:order-last max-sm:w-full items-center gap-1.5 text-sm text-suave">{nube === "falla" || nube === "llena" || nube === "sin_internet" ? <CloudOff size={15} /> : <CloudIcon size={15} />}{NUBE[nube]}{nube === "guardando" && detail && ` ${detail}`}</span>}
         {install && <button className="btn2" onClick={() => { install.prompt(); setInstall(null); }}><Download size={16} />Instalar</button>}
         <button className="btn" onClick={() => setEditing("new")}><Plus size={16} />Agregar</button>
       </header>
+
+      {online && detail && nube !== "desconectado" && nube !== "sin_nube" && nube !== "guardando" && (
+        <section role="alert" className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-carta p-4">
+          <p className="mr-auto max-w-xl text-sm">{detail} Tus prendas siguen guardadas en este equipo.</p>
+          <button className="btn2" onClick={() => sincronizar()}>Reintentar</button>
+        </section>
+      )}
 
       {nube === "desconectado" && (
         <section className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-carta p-4">
@@ -243,7 +252,7 @@ export default function Home() {
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={(id) => del(id)} onWash={wash}
         onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
-      {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={() => { setConnecting(false); setLinked(false); refresh(); setNote("Listo: tu ropa se guarda en la nube"); }} />}
+      {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={(ok) => { setConnecting(false); setLinked(false); refresh(); setNote(ok ? "Listo: tu ropa se guarda en la nube" : "Clave correcta, pero falta subir tu ropa"); }} />}
       {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}
       <div role="status" className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${picked && tab === "prendas" ? "bottom-56 sm:bottom-36" : "bottom-20 sm:bottom-5"}`}>{noteState && <p className="flex items-center gap-4 rounded-full bg-[#2b2925] px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
     </div>

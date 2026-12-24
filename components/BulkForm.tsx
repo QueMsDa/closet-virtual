@@ -1,6 +1,7 @@
 "use client";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { nuevoId } from "@/lib/id";
 import { COLOR_NAMES } from "@/lib/colors";
 import { processPhoto, removeBackground } from "@/lib/photo";
 import { autoName, CATEGORIES, defaultWarmth, type Category, type Item } from "@/lib/types";
@@ -24,7 +25,7 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
       for (const f of files) {
         const r = await processPhoto(f).catch(() => null);
         if (!alive) return;
-        if (r) setRows((p) => [...p, { id: crypto.randomUUID(), ...r, category: "Remeras" }]); else setFailed((p) => [...p, f.name]);
+        if (r) setRows((p) => [...p, { id: nuevoId(), ...r, category: "Remeras" }]); else setFailed((p) => [...p, f.name]);
         setDone((n) => n + 1);
       }
     })();

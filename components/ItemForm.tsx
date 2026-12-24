@@ -1,6 +1,7 @@
 "use client";
 import { Camera, Eraser, RotateCw, Sparkles, Undo2, Trash2, WashingMachine } from "lucide-react";
 import { useState } from "react";
+import { nuevoId } from "@/lib/id";
 import { COLOR_NAMES } from "@/lib/colors";
 import { processPhoto, removeBackground, rotate } from "@/lib/photo";
 import { autoName, CATEGORIES, defaultWarmth, OCCASIONS, type Category, type Item, type Occasion, type Warmth } from "@/lib/types";
@@ -53,7 +54,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
     setBusy(true); setError("");
     try {
       await onSave({
-        id: item?.id ?? crypto.randomUUID(), name: name.trim() || autoName(category, color), category, color, warmth, occasions, photo,
+        id: item?.id ?? nuevoId(), name: name.trim() || autoName(category, color), category, color, warmth, occasions, photo,
         favorite: item?.favorite ?? false, washing: item?.washing ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, usos: item?.usos, createdAt: item?.createdAt ?? Date.now(),
       });
     } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
