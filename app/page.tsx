@@ -19,7 +19,7 @@ type Order = "recientes" | "mas" | "menos";
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const canSend = () => typeof navigator !== "undefined" && !!navigator.canShare?.({ files: [new File(["x"], "x.txt", { type: "text/plain" })] }) && matchMedia("(pointer: coarse)").matches;
 interface InstallEvent extends Event { prompt: () => Promise<void> }
-const NUBE: Partial<Record<Estado, string>> = { guardando: "Guardando…", guardado: "Guardado en la nube", sin_internet: "Se subirá al volver internet", falla: "La nube no responde; reintentando" };
+const NUBE: Partial<Record<Estado, string>> = { guardando: "Guardando…", guardado: "Guardado en la nube", sin_internet: "Se subirá al volver internet", llena: "La nube está llena: lo nuevo queda solo en este equipo", falla: "La nube no responde; reintentando" };
 const watchNet = (f: () => void) => { window.addEventListener("online", f); window.addEventListener("offline", f); return () => { window.removeEventListener("online", f); window.removeEventListener("offline", f); }; };
 
 export default function Home() {
@@ -127,7 +127,7 @@ export default function Home() {
       <header className="flex flex-wrap items-center gap-3 py-5">
         <h1 className="mr-auto text-2xl font-semibold tracking-tight">Mi Closet</h1>
         {!online && <span className="flex items-center gap-1.5 text-sm text-suave"><WifiOff size={15} />Sin internet</span>}
-        {online && NUBE[nube] && <span className="flex max-sm:order-last max-sm:w-full items-center gap-1.5 text-sm text-suave">{nube === "falla" || nube === "sin_internet" ? <CloudOff size={15} /> : <CloudIcon size={15} />}{NUBE[nube]}</span>}
+        {online && NUBE[nube] && <span className="flex max-sm:order-last max-sm:w-full items-center gap-1.5 text-sm text-suave">{nube === "falla" || nube === "llena" || nube === "sin_internet" ? <CloudOff size={15} /> : <CloudIcon size={15} />}{NUBE[nube]}</span>}
         {install && <button className="btn2" onClick={() => { install.prompt(); setInstall(null); }}><Download size={16} />Instalar</button>}
         <button className="btn" onClick={() => setEditing("new")}><Plus size={16} />Agregar</button>
       </header>

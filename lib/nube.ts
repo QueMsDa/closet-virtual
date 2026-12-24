@@ -1,7 +1,7 @@
 import { alCambiar, encolarTodo, meta, pendientes, recibir, setMeta, subidos, toBlob, toUrl, uno, type Entrante, type Pendiente, type S } from "./store";
 import type { Item, Outfit } from "./types";
 
-export type Estado = "iniciando" | "sin_nube" | "desconectado" | "guardando" | "guardado" | "sin_internet" | "falla";
+export type Estado = "iniciando" | "sin_nube" | "desconectado" | "guardando" | "guardado" | "sin_internet" | "llena" | "falla";
 let estado: Estado = "iniciando";
 const oyentes = new Set<() => void>();
 export const leerEstado = () => estado;
@@ -18,12 +18,15 @@ const MENSAJES: Record<string, string> = {
 };
 class ErrorNube extends Error { codigo: string; constructor(codigo: string) { super(MENSAJES[codigo] ?? "La nube no responde. Inténtalo más tarde."); this.codigo = codigo; } }
 
+// La nube vive en la base del portafolio (lib/closet.ts de ese proyecto). La usan la web y la app de la PC.
+const NUBE = "https://portafolio-kappa-sooty-41.vercel.app/api/closet";
+const CON_NUBE = ["https://mi-closet.vercel.app", "http://localhost:4180"];
+
 async function pedir(ruta: "cuenta" | "sync", cuerpo: unknown, token?: string) {
-  // La app de la PC corre en localhost:4180 y usa la misma nube que la web.
-  const base = location.origin === "http://localhost:4180" ? "https://mi-closet.vercel.app" : "";
+  const base = CON_NUBE.includes(location.origin) ? NUBE : "/api";
   let r: Response;
   try {
-    r = await fetch(`${base}/api/${ruta}`, { method: "POST", signal: AbortSignal.timeout(45_000), body: JSON.stringify(cuerpo), headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) } });
+    r = await fetch(`${base}/${ruta}`, { method: "POST", signal: AbortSignal.timeout(45_000), body: JSON.stringify(cuerpo), headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) } });
   } catch { throw new ErrorNube("red"); }
   const d = await r.json().catch(() => null);
   if (!r.ok || !d) throw new ErrorNube(d?.error ?? "error");
@@ -89,7 +92,7 @@ export function sincronizar(): Promise<void> {
     } catch (e) {
       const c = e instanceof ErrorNube ? e.codigo : "";
       if (c === "sin_sesion") { await setMeta({ token: "" }); poner("desconectado"); }
-      else poner(c === "red" ? "sin_internet" : "falla");
+      else poner(c === "red" ? "sin_internet" : c === "llena" ? "llena" : "falla");
     } finally { activa = null; }
   })();
   return activa;
