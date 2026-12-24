@@ -57,7 +57,7 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
       {!loading && rows.length > 0 && <button type="button" className="btn2 mb-3 w-full" disabled={busy} onClick={toggleClean}>{cleaned ? "Volver a las fotos originales" : busy ? "Quitando fondos…" : "Quitar el fondo de todas"}</button>}
       <ul className="space-y-2">
         {rows.map((r, n) => (
-          <li key={r.id} className="flex items-center gap-3 rounded-2xl border border-linea bg-white p-2">
+          <li key={r.id} className="flex items-center gap-3 rounded-2xl border border-linea bg-carta p-2">
             <Photo blob={r.photo} alt={`Foto ${n + 1}`} className="size-20 shrink-0 rounded-xl" />
             <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
               <select aria-label={`Tipo de la foto ${n + 1}`} className="campo !py-2" value={r.category} onChange={(e) => edit(r.id, { category: e.target.value as Category })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
@@ -67,8 +67,8 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
           </li>
         ))}
       </ul>
-      {failed.length > 0 && <p role="alert" className="mt-3 text-sm text-red-700">No se pudo leer: {failed.join(", ")}</p>}
-      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+      {failed.length > 0 && <p role="alert" className="mt-3 text-sm text-alerta">No se pudo leer: {failed.join(", ")}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-alerta">{error}</p>}
       <div className="sticky -bottom-5 -mx-1 bg-lino px-1 py-3 sm:-bottom-6"><button className="btn w-full py-3" disabled={busy || loading || !rows.length} onClick={save}>{loading ? "Un momento…" : rows.length === 1 ? "Guardar 1 prenda" : `Guardar ${rows.length} prendas`}</button></div>
     </Modal>
   );

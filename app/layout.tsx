@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   description: "Tu closet, sin internet y con sugerencias según el clima",
   icons: { apple: "/icon-192.png" },
 };
-export const viewport: Viewport = { themeColor: "#1f3d36" };
+export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: "#f7f5f1" }, { media: "(prefers-color-scheme: dark)", color: "#151817" }] };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (

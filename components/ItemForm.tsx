@@ -1,8 +1,8 @@
 "use client";
-import { Camera, Eraser, Sparkles, Undo2, Trash2, WashingMachine } from "lucide-react";
+import { Camera, Eraser, RotateCw, Sparkles, Undo2, Trash2, WashingMachine } from "lucide-react";
 import { useState } from "react";
 import { COLOR_NAMES } from "@/lib/colors";
-import { processPhoto, removeBackground } from "@/lib/photo";
+import { processPhoto, removeBackground, rotate } from "@/lib/photo";
 import { autoName, CATEGORIES, defaultWarmth, OCCASIONS, type Category, type Item, type Occasion, type Warmth } from "@/lib/types";
 import Modal from "./Modal";
 import Photo from "./Photo";
@@ -31,6 +31,12 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
     setBusy(false);
   }
 
+  async function turn() {
+    if (!photo) return;
+    setBusy(true);
+    try { setPhoto(await rotate(photo)); if (original) setOriginal({ ...original, photo: await rotate(original.photo) }); } catch { setError("No se pudo girar la foto"); }
+    setBusy(false);
+  }
   async function erase() {
     if (!photo) return;
     if (original) { setPhoto(original.photo); setColor(original.color); return setOriginal(null); }
@@ -62,11 +68,11 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
         </div>
       )}
       <form onSubmit={submit} className="space-y-4">
-        <label className="flex h-52 w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed border-linea bg-white text-sm text-suave focus-within:border-pino2 hover:border-pino2">
+        <label className="flex h-52 w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed border-linea bg-carta text-sm text-suave focus-within:border-pino2 hover:border-pino2">
           {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />{busy ? "Preparando la foto…" : item ? "Cambiar la foto" : "Elige una o varias fotos"}</>}
           <input type="file" accept="image/*,.heic,.heif" multiple={!item} className="sr-only" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length > 1) onMany(f); else choose(f[0]); }} />
         </label>
-        {photo && <button type="button" className="btn2 w-full" disabled={busy} onClick={erase}>{original ? <><Undo2 size={16} />Volver a la foto original</> : <><Eraser size={16} />Quitar el fondo</>}</button>}
+        {photo && <div className="flex gap-2"><button type="button" className="btn2 flex-1" disabled={busy} onClick={erase}>{original ? <><Undo2 size={16} />Volver a la foto original</> : <><Eraser size={16} />Quitar el fondo</>}</button><button type="button" className="btn2" disabled={busy} onClick={turn}><RotateCw size={16} />Girar</button></div>}
         <label className="block text-sm font-medium">Nombre (opcional)
           <input className="campo mt-1 font-normal" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Ej.: camisa celeste de lino" />
         </label>
@@ -88,10 +94,10 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
         <fieldset><legend className="mb-1.5 text-sm font-medium">¿Para qué la usas?</legend>
           <div className="flex flex-wrap gap-2">{OCCASIONS.map((o) => <button key={o} type="button" className="chip" aria-pressed={occasions.includes(o)} onClick={() => setOccasions((p) => (p.includes(o) ? p.filter((x) => x !== o) : [...p, o]))}>{o}</button>)}</div>
         </fieldset>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="text-sm text-alerta">{error}</p>}
         <div className="flex gap-2">
           <button className="btn flex-1 py-3" disabled={busy}>{busy ? "Un momento…" : "Guardar prenda"}</button>
-          {item && <button type="button" className="btn2 text-red-700" onClick={() => (confirm ? onDelete(item.id) : setConfirm(true))}><Trash2 size={16} />{confirm ? "Sí, eliminar" : "Eliminar"}</button>}
+          {item && <button type="button" className="btn2 text-alerta" onClick={() => (confirm ? onDelete(item.id) : setConfirm(true))}><Trash2 size={16} />{confirm ? "Sí, eliminar" : "Eliminar"}</button>}
         </div>
       </form>
     </Modal>

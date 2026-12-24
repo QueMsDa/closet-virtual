@@ -1,7 +1,9 @@
 import { harmony } from "./colors.ts";
 import type { DayWeather, Item, Occasion } from "./types.ts";
 
-export interface Suggestion { items: Item[]; score: number; reasons: string[] }
+export interface Suggestion { items: Item[]; score: number; reasons: string[]; /** Lo principal del conjunto (arriba y abajo, o vestido): es lo que se descarta con "No me gusta". */ base: string }
+
+export const baseKey = (ids: string[]) => [...ids].sort().join("+");
 
 const TOPS = ["Remeras", "Camisas"];
 const BOTTOMS = ["Pantalones", "Shorts"];
@@ -28,7 +30,7 @@ function itemScore(i: Item, need: number, occasion: Occasion, now: number): numb
   return s;
 }
 
-export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Date.now(), count = 3, fixedId?: string): { suggestions: Suggestion[]; missing: string[] } {
+export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Date.now(), count = 3, fixedId?: string, avoid?: ReadonlySet<string>): { suggestions: Suggestion[]; missing: string[] } {
   // Prenda fija: ocupa su lugar en todos los conjuntos. Un buzo va como capa si hay algo para llevar debajo.
   const fixed = all.find((i) => i.id === fixedId);
   all = all.filter((i) => !i.washing || i === fixed);
@@ -66,7 +68,10 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
   const feet: (P | null)[] = shoes.length ? shoes : [null];
 
   const combos: Suggestion[] = [];
-  for (const base of bases) for (const l of layersFor(base)) for (const f of feet) {
+  for (const base of bases) {
+    const id = baseKey(base.map((p) => p.i.id));
+    if (avoid?.has(id)) continue;
+    for (const l of layersFor(base)) for (const f of feet) {
     const ps = [...base, l, f].filter((p): p is P => p !== null);
     let h = 0, n = 0;
     for (let a = 0; a < ps.length; a++) for (let b = a + 1; b < ps.length; b++) { h += harmony(ps[a].i.color, ps[b].i.color); n++; }
@@ -78,7 +83,8 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
     if (color >= 0.85) reasons.push("Los colores combinan bien");
     if (ps.every((p) => p.i.occasions.includes(occasion))) reasons.push(`Todo sirve para ${occasion.toLowerCase()}`);
     if (ps.some((p) => p.i.favorite)) reasons.push("Incluye una favorita");
-    combos.push({ items: ps.map((p) => p.i), score, reasons });
+    combos.push({ items: ps.map((p) => p.i), score, reasons, base: id });
+    }
   }
   combos.sort((a, b) => b.score - a.score);
 
@@ -95,13 +101,13 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
 }
 
 /** Un conjunto por día, sin repetir combinación y dejando descansar lo ya usado en la semana. */
-export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now()): (Suggestion | null)[] {
+export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now(), avoid?: ReadonlySet<string>): (Suggestion | null)[] {
   let items = all;
   const used = new Set<string>();
   const key = (s: Suggestion) => s.items.map((i) => i.id).sort().join();
   return days.map((d, n) => {
     const t = now + n * DAY;
-    const { suggestions } = suggest(items, d, occasion, t, 20);
+    const { suggestions } = suggest(items, d, occasion, t, 20, undefined, avoid);
     const s = suggestions.find((x) => !used.has(key(x))) ?? suggestions[0];
     if (!s) return null;
     used.add(key(s));
@@ -114,7 +120,7 @@ export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, no
 }
 
 /** Maleta: un conjunto por día llevando poco. Repite pantalón, zapatos y abrigo; cambia la parte de arriba. */
-export function planTrip(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now()): { plan: (Item[] | null)[]; pack: Item[] } {
+export function planTrip(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now(), avoid?: ReadonlySet<string>): { plan: (Item[] | null)[]; pack: Item[] } {
   const pack: Item[] = [], tops = new Map<Item, number>();
   const isTop = (i: Item) => TOPS.includes(i.category) || i.category === "Vestidos";
   // En la maleta no importa qué se usó ayer en casa.
@@ -122,7 +128,7 @@ export function planTrip(all: Item[], days: DayWeather[], occasion: Occasion, no
   const real = new Map(all.map((i) => [i.id, i]));
   const plan = days.map((d) => {
     let best: Item[] | null = null, top = -Infinity;
-    for (const s of suggest(rested, d, occasion, now, 60).suggestions) {
+    for (const s of suggest(rested, d, occasion, now, 60, undefined, avoid).suggestions) {
       const items = s.items.map((i) => real.get(i.id)!);
       const v = s.score - items.reduce((n, i) => n + (pack.includes(i) ? 0 : isTop(i) ? 0.3 : 0.9) + (tops.get(i) ?? 0) * 1.2, 0);
       if (v > top) { top = v; best = items; }

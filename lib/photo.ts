@@ -70,3 +70,11 @@ export async function removeBackground(photo: Blob): Promise<{ photo: Blob; colo
   const out = await new Promise<Blob | null>((ok) => o.toBlob(ok, "image/jpeg", 0.88));
   return out && { photo: out, color: Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Gris" };
 }
+
+export async function rotate(photo: Blob): Promise<Blob> {
+  const bmp = await createImageBitmap(photo), c = document.createElement("canvas");
+  c.width = bmp.height; c.height = bmp.width;
+  const x = c.getContext("2d")!;
+  x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(bmp, 0, 0); bmp.close();
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("No se pudo girar la foto"))), "image/jpeg", 0.9));
+}

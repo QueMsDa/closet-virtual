@@ -31,7 +31,7 @@ export default function Cloud({ onClose, onDone }: { onClose: () => void; onDone
           <button className="btn w-full py-3" disabled={busy}>{busy ? "Guardando tus prendas…" : exists ? "Entrar" : "Crear clave y guardar"}</button>
         </form>
       )}
-      {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-alerta">{error}</p>}
     </Modal>
   );
 }

@@ -11,7 +11,7 @@ const KEY = "maleta", HORIZON = 15;
 const iso = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };
 const load = (): Saved | null => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { return null; } };
 
-export default function Trip({ items, onClose }: { items: Item[]; onClose: () => void }) {
+export default function Trip({ items, avoid, onClose }: { items: Item[]; avoid: ReadonlySet<string>; onClose: () => void }) {
   const [trip, setTrip] = useState<Saved | null>(load);
   const [city, setCity] = useState("");
   const [start, setStart] = useState(() => iso(1));
@@ -33,7 +33,7 @@ export default function Trip({ items, onClose }: { items: Item[]; onClose: () =>
       else {
         const f = await forecast(p, HORIZON + 1), from = f.dates.indexOf(start);
         const days = from < 0 ? [] : f.days.slice(from, from + length);
-        const { plan, pack } = planTrip(items, days, occasion);
+        const { plan, pack } = planTrip(items, days, occasion, undefined, avoid);
         if (days.length < length) setError("El pronóstico solo llega a 15 días. Elige fechas más cercanas o menos días.");
         else if (!pack.length) setError("Faltan prendas para armar conjuntos: agrega al menos una de arriba y una de abajo.");
         else store({ place: p.name, start, days, plan: plan.map((x) => (x ?? []).map((i) => i.id)), pack: pack.map((i) => i.id), done: [] });
@@ -53,7 +53,7 @@ export default function Trip({ items, onClose }: { items: Item[]; onClose: () =>
         <fieldset><legend className="mb-1.5 text-sm font-medium">¿Para qué viajas?</legend>
           <div className="flex flex-wrap gap-2">{OCCASIONS.map((o) => <button key={o} type="button" className="chip" aria-pressed={occasion === o} onClick={() => setOccasion(o)}>{o}</button>)}</div>
         </fieldset>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="text-sm text-alerta">{error}</p>}
         <button className="btn w-full py-3" disabled={busy}>{busy ? "Consultando el clima…" : "Armar maleta"}</button>
       </form>
     </Modal>
@@ -66,7 +66,7 @@ export default function Trip({ items, onClose }: { items: Item[]; onClose: () =>
       <p className="mb-3 text-sm text-suave">{trip.days.length} {trip.days.length === 1 ? "día" : "días"} con {pack.length} prendas. Marca lo que ya guardaste.</p>
       <ul className="space-y-2">
         {pack.map((i) => (
-          <li key={i.id}><label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-linea bg-white p-2 pr-4 has-checked:opacity-55">
+          <li key={i.id}><label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-linea bg-carta p-2 pr-4 has-checked:opacity-55">
             <Photo blob={i.photo} alt="" className="size-14 rounded-xl" /><span className="mr-auto text-sm">{i.name}</span>
             <input type="checkbox" className="size-5 accent-pino" checked={trip.done.includes(i.id)} onChange={() => store({ ...trip, done: trip.done.includes(i.id) ? trip.done.filter((x) => x !== i.id) : [...trip.done, i.id] })} />
           </label></li>
@@ -75,7 +75,7 @@ export default function Trip({ items, onClose }: { items: Item[]; onClose: () =>
       <h3 className="mt-5 mb-2 font-medium">Qué usar cada día</h3>
       <ul className="space-y-2">
         {trip.plan.map((ids, n) => (
-          <li key={n} className="rounded-2xl border border-linea bg-white p-3">
+          <li key={n} className="rounded-2xl border border-linea bg-carta p-3">
             <p className="mb-2 flex justify-between gap-2 text-sm"><span className="first-letter:uppercase">{new Date(y, m - 1, d + n).toLocaleDateString("es-PE", { weekday: "long", day: "numeric" })}</span><span className="text-suave tabular-nums">{trip.days[n].max}° / {trip.days[n].min}° · {trip.days[n].rain} %</span></p>
             <div className="flex flex-wrap gap-2">{ids.map((id) => byId.get(id)).filter((i) => !!i).map((i) => <Photo key={i.id} blob={i.photo} alt={i.name} className="size-14 rounded-xl" />)}</div>
           </li>

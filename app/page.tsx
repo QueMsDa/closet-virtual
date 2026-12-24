@@ -1,5 +1,5 @@
 "use client";
-import { ChartNoAxesColumn, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
+import { ChartNoAxesColumn, CheckCheck, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Pencil, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import BulkForm from "@/components/BulkForm";
 import Cloud from "@/components/Cloud";
@@ -29,7 +29,11 @@ export default function Home() {
   const [category, setCategory] = useState<Category | null>(null);
   const [onlyFav, setOnlyFav] = useState(false);
   const [editing, setEditing] = useState<Item | "new" | null>(null);
-  const [building, setBuilding] = useState(false);
+  const [building, setBuilding] = useState<Outfit | "new" | null>(null);
+  const [onlyWash, setOnlyWash] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const [sure, setSure] = useState(false);
+  const [avoid, setAvoid] = useState<ReadonlySet<string>>(new Set());
   const [noteState, setNoteState] = useState<Note | null>(null);
   const setNote = useCallback((text: string, undo?: Note["undo"]) => setNoteState({ text, undo }), []);
   const [many, setMany] = useState<File[] | null>(null);
@@ -53,22 +57,37 @@ export default function Home() {
     window.addEventListener("beforeinstallprompt", h);
     return () => window.removeEventListener("beforeinstallprompt", h);
   }, [setNote]);
-  useEffect(() => { meta<number>("copia").then((t) => setNeedsCopy(Date.now() - (t ?? 0) > 14 * 86_400_000), () => {}); }, []);
+  useEffect(() => { meta<number>("copia").then((t) => setNeedsCopy(Date.now() - (t ?? 0) > 14 * 86_400_000), () => {}); meta<string[]>("rechazos").then((v) => setAvoid(new Set(v)), () => {}); }, []);
   useEffect(() => iniciarNube(refresh), [refresh]);
   useEffect(() => { if (!noteState) return; const t = setTimeout(() => setNoteState(null), noteState.undo ? 8000 : 4000); return () => clearTimeout(t); }, [noteState]);
 
   async function save(i: Item) { await put("items", i); navigator.storage?.persist?.(); await refresh(); setEditing(null); setNote("Prenda guardada"); }
-  async function del(id: string) {
-    const old = items?.find((i) => i.id === id), before = outfits.filter((o) => o.itemIds.includes(id));
-    await remove("items", id);
-    const touched = before.map((o) => ({ ...o, itemIds: o.itemIds.filter((x) => x !== id) }));
+  async function del(...ids: string[]) {
+    const old = (items ?? []).filter((i) => ids.includes(i.id)), before = outfits.filter((o) => o.itemIds.some((x) => ids.includes(x)));
+    for (const id of ids) await remove("items", id);
+    const touched = before.map((o) => ({ ...o, itemIds: o.itemIds.filter((x) => !ids.includes(x)) }));
     if (touched.length) await put("outfits", ...touched);
-    await refresh(); setEditing(null); if (pinned === id) setPinned(null);
-    setNote("Prenda eliminada", old && (async () => { await put("items", old); if (before.length) await put("outfits", ...before); await refresh(); setNote("Prenda recuperada"); }));
+    await refresh(); setEditing(null); if (pinned && ids.includes(pinned)) setPinned(null);
+    const one = ids.length === 1;
+    setNote(one ? "Prenda eliminada" : `${ids.length} prendas eliminadas`, (async () => { await put("items", ...old); if (before.length) await put("outfits", ...before); await refresh(); setNote(one ? "Prenda recuperada" : "Prendas recuperadas"); }));
   }
   function combine(i: Item) { setPinned(i.id); setEditing(null); setTab("sugerencias"); window.scrollTo(0, 0); }
   async function saveMany(v: Item[]) { await put("items", ...v); navigator.storage?.persist?.(); await refresh(); setMany(null); setNote(`${v.length} ${v.length === 1 ? "prenda guardada" : "prendas guardadas"}`); }
   async function wash(i: Item) { await put("items", { ...i, washing: !i.washing }); await refresh(); setEditing(null); setNote(i.washing ? "Lista para usar otra vez" : "En lavado: no la sugeriré hasta que esté limpia"); }
+  function stopPicking() { setPicked(null); setSure(false); }
+  /** Aplica un cambio a todas las seleccionadas, con opción de deshacer. */
+  async function patch(change: Partial<Item>, text: string) {
+    const before = (items ?? []).filter((i) => picked?.has(i.id));
+    await put("items", ...before.map((i) => ({ ...i, ...change })));
+    await refresh(); stopPicking();
+    setNote(text, async () => { await put("items", ...before); await refresh(); setNote("Cambio deshecho"); });
+  }
+  async function storeAvoid(v: ReadonlySet<string>) { setAvoid(v); await setMeta({ rechazos: [...v] }); }
+  async function reject(base: string) {
+    const before = avoid;
+    await storeAvoid(new Set([...before, base]));
+    setNote("No volveré a sugerir esa combinación", async () => { await storeAvoid(before); setNote("Combinación recuperada"); });
+  }
   async function removeOutfit(o: Outfit) { await remove("outfits", o.id); await refresh(); setNote("Outfit eliminado", async () => { await put("outfits", o); await refresh(); setNote("Outfit recuperado"); }); }
   async function wear(ids: string[]) {
     const now = Date.now(), before = (items ?? []).filter((i) => ids.includes(i.id) && wearToday(i, now) !== i);
@@ -76,7 +95,7 @@ export default function Home() {
     await put("items", ...before.map((i) => wearToday(i, now)));
     await refresh(); setNote("Anotado para hoy", async () => { await put("items", ...before); await refresh(); setNote("Quitado del historial"); });
   }
-  async function saveOutfit(ids: string[], name = "") { await put("outfits", { id: crypto.randomUUID(), name: name.trim() || `Outfit ${outfits.length + 1}`, itemIds: ids, createdAt: Date.now() }); await refresh(); setNote("Outfit guardado"); }
+  async function saveOutfit(ids: string[], name = "", old?: Outfit) { await put("outfits", { id: old?.id ?? crypto.randomUUID(), name: name.trim() || old?.name || `Outfit ${outfits.length + 1}`, itemIds: ids, createdAt: old?.createdAt ?? Date.now() }); await refresh(); setNote("Outfit guardado"); }
   async function exportAll(share = false) {
     const data = await backup(), name = `mi-closet-${new Date().toLocaleDateString("en-CA")}`;
     const copied = async () => { await setMeta({ copia: Date.now() }); setNeedsCopy(false); };
@@ -97,9 +116,10 @@ export default function Home() {
   }
 
   const words = plain(query).split(/\s+/).filter(Boolean);
-  const shown = (items ?? []).filter((i) => (!category || i.category === category) && (!onlyFav || i.favorite) && words.every((w) => plain(`${i.name} ${i.category} ${i.color}`).includes(w)));
+  const shown = (items ?? []).filter((i) => (!category || i.category === category) && (!onlyFav || i.favorite) && (!onlyWash || i.washing) && words.every((w) => plain(`${i.name} ${i.category} ${i.color}`).includes(w)));
   if (order !== "recientes") shown.sort((a, b) => (order === "mas" ? b.worn - a.worn : a.worn - b.worn));
   const present = CATEGORIES.filter((c) => c === category || items?.some((i) => i.category === c));
+  const washing = (items ?? []).filter((i) => i.washing).length;
   const byId = new Map((items ?? []).map((i) => [i.id, i]));
 
   return (
@@ -113,39 +133,40 @@ export default function Home() {
       </header>
 
       {nube === "desconectado" && (
-        <section className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-white p-4">
+        <section className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-carta p-4">
           <p className="mr-auto max-w-xl text-sm">Tus prendas están solo en este equipo. Guárdalas en la nube para no perderlas y verlas en tu celular y tu PC.</p>
           <button className="btn" onClick={() => setConnecting(true)}><CloudIcon size={16} />Guardar en la nube</button>
         </section>
       )}
 
       {nube === "sin_nube" && needsCopy && (items?.length ?? 0) >= 5 && (
-        <section className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-white p-4">
+        <section className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-carta p-4">
           <p className="mr-auto max-w-xl text-sm">Tus prendas están solo en este equipo. Guarda una copia para no perderlas.</p>
           <button className="btn" onClick={() => exportAll()}><Download size={16} />Guardar copia</button>
         </section>
       )}
 
-      <nav className="z-10 flex gap-1 border-linea max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:border-t max-sm:bg-white max-sm:pb-[env(safe-area-inset-bottom)] sm:mb-5 sm:border-b" aria-label="Secciones">
+      <nav className="z-10 flex gap-1 border-linea max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:border-t max-sm:bg-carta max-sm:pb-[env(safe-area-inset-bottom)] sm:mb-5 sm:border-b" aria-label="Secciones">
         {([["prendas", "Prendas", Shirt], ["sugerencias", "Qué me pongo", CloudSun], ["outfits", "Outfits", Heart], ["resumen", "Resumen", ChartNoAxesColumn]] as const).map(([id, label, Icon]) => (
           <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}
-            className="flex items-center gap-2 border-transparent px-3 py-2.5 text-sm font-medium text-suave aria-[current]:border-pino aria-[current]:text-pino max-sm:flex-1 max-sm:flex-col max-sm:px-1 max-sm:whitespace-nowrap max-sm:gap-1 max-sm:text-xs sm:-mb-px sm:border-b-2"><Icon size={16} />{label}</button>
+            className="flex items-center gap-2 border-transparent px-3 py-2.5 text-sm font-medium text-suave aria-[current]:border-marca aria-[current]:text-marca max-sm:flex-1 max-sm:flex-col max-sm:px-1 max-sm:whitespace-nowrap max-sm:gap-1 max-sm:text-xs sm:-mb-px sm:border-b-2"><Icon size={16} />{label}</button>
         ))}
       </nav>
 
       {items === null ? <p className="text-suave">Abriendo tu closet…</p> : tab === "sugerencias" ? (
-        <Suggestions items={items} pinned={pinned} onUnpin={() => setPinned(null)} onWear={wear} onSave={(x) => saveOutfit(x.map((i) => i.id))} />
+        <Suggestions items={items} pinned={pinned} avoid={avoid} onReject={reject} onForgive={() => storeAvoid(new Set())} onUnpin={() => setPinned(null)} onWear={wear} onSave={(x) => saveOutfit(x.map((i) => i.id))} />
       ) : tab === "resumen" ? (
         <Summary items={items} onOpen={setEditing} onCombine={combine} />
       ) : tab === "outfits" ? (
         <>
-          <button className="btn2 mb-4" disabled={items.length < 2} onClick={() => setBuilding(true)}><Plus size={16} />Armar outfit</button>
+          <button className="btn2 mb-4" disabled={items.length < 2} onClick={() => setBuilding("new")}><Plus size={16} />Armar outfit</button>
           {!outfits.length && <p className="text-suave">Todavía no tienes outfits. {items.length < 2 ? "Agrega al menos dos prendas para armar uno." : "Arma uno o guarda una sugerencia."}</p>}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {outfits.map((o) => (
-              <article key={o.id} className="rounded-3xl border border-linea bg-white p-4">
-                <div className="mb-3 flex items-center justify-between gap-2"><h2 className="truncate font-medium">{o.name}</h2>
-                  <button aria-label={`Eliminar ${o.name}`} className="rounded-full p-2 text-suave hover:bg-lino hover:text-red-700" onClick={() => removeOutfit(o)}><Trash2 size={16} /></button></div>
+              <article key={o.id} className="rounded-3xl border border-linea bg-carta p-4">
+                <div className="mb-3 flex items-center justify-between gap-2"><h2 className="mr-auto truncate font-medium">{o.name}</h2>
+                  <button aria-label={`Editar ${o.name}`} className="rounded-full p-2 text-suave hover:bg-lino" onClick={() => setBuilding(o)}><Pencil size={16} /></button>
+                  <button aria-label={`Eliminar ${o.name}`} className="rounded-full p-2 text-suave hover:bg-lino hover:text-alerta" onClick={() => removeOutfit(o)}><Trash2 size={16} /></button></div>
                 <div className="grid grid-cols-3 gap-2">{o.itemIds.map((id) => byId.get(id)).filter((i) => !!i).map((i) => <Photo key={i.id} blob={i.photo} alt={i.name} className="aspect-square w-full rounded-xl" />)}</div>
                 <button className="btn2 mt-3 w-full" onClick={() => wear(o.itemIds)}>Me lo pongo</button>
               </article>
@@ -156,18 +177,20 @@ export default function Home() {
         <>
           {items.length > 0 && (
             <div className="mb-3 flex gap-2">
-              <label className="relative flex-1 sm:max-w-sm"><Search size={16} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-suave" aria-hidden />
-                <input type="search" aria-label="Buscar prenda" placeholder="Buscar: camisa azul…" className="campo !rounded-full !pl-10" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+              <label className="relative min-w-0 flex-1 sm:max-w-sm"><Search size={16} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-suave" aria-hidden />
+                <input type="search" aria-label="Buscar prenda" placeholder="Buscar" className="campo !rounded-full !pl-10" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
               <select aria-label="Ordenar" className="campo !w-auto !rounded-full" value={order} onChange={(e) => setOrder(e.target.value as Order)}><option value="recientes">Recientes</option><option value="mas">Más usadas</option><option value="menos">Menos usadas</option></select>
+              <button className="btn2 !px-3" aria-label="Seleccionar varias" title="Seleccionar varias" aria-pressed={!!picked} onClick={() => (picked ? stopPicking() : setPicked(new Set()))}><CheckCheck size={16} /></button>
             </div>
           )}
           <div className="no-scrollbar -mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
-            <button className="chip" aria-pressed={!category && !onlyFav} onClick={() => { setCategory(null); setOnlyFav(false); }}>Todo</button>
+            <button className="chip" aria-pressed={!category && !onlyFav && !onlyWash} onClick={() => { setCategory(null); setOnlyFav(false); setOnlyWash(false); }}>Todo</button>
             <button className="chip" aria-pressed={onlyFav} onClick={() => setOnlyFav(!onlyFav)}>Favoritas</button>
+            {(washing > 0 || onlyWash) && <button className="chip" aria-pressed={onlyWash} onClick={() => setOnlyWash(!onlyWash)}>En lavado ({washing})</button>}
             {present.map((c) => <button key={c} className="chip" aria-pressed={category === c} onClick={() => setCategory(category === c ? null : c)}>{c}</button>)}
           </div>
           {!shown.length && (
-            <div className="rounded-3xl border border-linea bg-white px-6 py-14 text-center">
+            <div className="rounded-3xl border border-linea bg-carta px-6 py-14 text-center">
               <p className="text-lg font-medium">{items.length ? "No encontré prendas así" : "Empieza con tu primera prenda"}</p>
               {!items.length && <><p className="mx-auto mt-1 mb-5 max-w-sm text-sm text-suave">Puedes elegir varias fotos a la vez. Funciona también sin internet.</p><button className="btn" onClick={() => setEditing("new")}><Plus size={16} />Agregar prenda</button></>}
             </div>
@@ -175,18 +198,34 @@ export default function Home() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
             {shown.map((i) => (
               <article key={i.id} className="relative">
-                <button className="block w-full text-left" onClick={() => setEditing(i)} aria-label={`Editar ${i.name}`}>
-                  <Photo blob={i.photo} alt="" className={`aspect-[4/5] w-full rounded-2xl bg-white ${i.washing ? "opacity-45" : ""}`} />
-                  {i.washing && <span className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1.5 text-xs shadow-sm"><WashingMachine size={13} />En lavado</span>}
+                <button className="group block w-full text-left" aria-label={`${picked ? "Seleccionar" : "Editar"} ${i.name}`} aria-pressed={picked ? picked.has(i.id) : undefined}
+                  onClick={() => { if (!picked) return setEditing(i); const s = new Set(picked); if (!s.delete(i.id)) s.add(i.id); setPicked(s); setSure(false); }}>
+                  <Photo blob={i.photo} alt="" className={`aspect-[4/5] w-full rounded-2xl bg-carta outline-marca group-aria-pressed:outline-3 ${i.washing ? "opacity-45" : ""}`} />
+                  {i.washing && <span className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-carta/95 px-2.5 py-1.5 text-xs shadow-sm"><WashingMachine size={13} />En lavado</span>}
                   <span className="mt-2 block truncate text-sm font-medium">{i.name}</span>
                   <span className="block text-xs text-suave">{i.category}{i.worn > 0 && ` · usada ${i.worn} ${i.worn === 1 ? "vez" : "veces"}`}</span>
                 </button>
-                <button aria-pressed={i.favorite} aria-label={`Favorita: ${i.name}`} className="absolute top-2 right-2 rounded-full bg-white/95 p-2 shadow-sm"
-                  onClick={async () => { await put("items", { ...i, favorite: !i.favorite }); await refresh(); }}><Heart size={16} className={i.favorite ? "fill-red-600 text-red-600" : "text-suave"} /></button>
+                {!picked && <button aria-pressed={i.favorite} aria-label={`Favorita: ${i.name}`} className="absolute top-2 right-2 rounded-full bg-carta/95 p-2 shadow-sm"
+                  onClick={async () => { await put("items", { ...i, favorite: !i.favorite }); await refresh(); }}><Heart size={16} className={i.favorite ? "fill-red-600 text-red-600" : "text-suave"} /></button>}
               </article>
             ))}
           </div>
         </>
+      )}
+
+      {picked && tab === "prendas" && (
+        <div role="toolbar" aria-label="Acciones para la selección" className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 mx-auto max-w-xl px-3 sm:bottom-5">
+          <div className="rounded-3xl border border-linea bg-carta p-3 shadow-lg">
+            <div className="mb-2 flex items-center gap-4 px-1 text-sm"><p className="mr-auto">{picked.size ? `${picked.size} ${picked.size === 1 ? "elegida" : "elegidas"}` : "Toca las prendas que quieras"}</p>
+              <button className="underline underline-offset-4" onClick={() => setPicked(new Set(shown.map((i) => i.id)))}>Todas</button><button className="underline underline-offset-4" onClick={stopPicking}>Cancelar</button></div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <button className="btn2" disabled={!picked.size} onClick={() => patch({ washing: true }, "Marcadas en lavado")}><WashingMachine size={16} />A lavar</button>
+              <button className="btn2" disabled={!picked.size} onClick={() => patch({ washing: false }, "Listas para usar")}><Shirt size={16} />Limpias</button>
+              <button className="btn2" disabled={!picked.size} onClick={() => patch({ favorite: true }, "Agregadas a favoritas")}><Heart size={16} />Favoritas</button>
+              <button className="btn2 text-alerta" disabled={!picked.size} onClick={() => { if (!sure) return setSure(true); const ids = [...picked]; stopPicking(); del(...ids); }}><Trash2 size={16} />{sure ? `¿Eliminar ${picked.size}?` : "Eliminar"}</button>
+            </div>
+          </div>
+        </div>
       )}
 
       <footer className="mt-12 flex flex-wrap items-center gap-2 border-t border-linea pt-5 text-sm text-suave">
@@ -197,26 +236,26 @@ export default function Home() {
         <input ref={file} type="file" accept=".json,.txt,application/json,text/plain" className="hidden" onChange={(e) => { importAll(e.target.files?.[0]); e.target.value = ""; }} />
       </footer>
 
-      {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={del} onWash={wash}
+      {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={(id) => del(id)} onWash={wash}
         onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
       {connecting && <Cloud onClose={() => setConnecting(false)} onDone={() => { setConnecting(false); refresh(); }} />}
-      {building && items && <Builder items={items} onClose={() => setBuilding(false)} onSave={async (ids, n) => { await saveOutfit(ids, n); setBuilding(false); }} />}
-      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-20 z-20 sm:bottom-5 flex justify-center px-4">{noteState && <p className="flex items-center gap-4 rounded-full bg-tinta px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
+      {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}
+      <div role="status" className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${picked && tab === "prendas" ? "bottom-56 sm:bottom-36" : "bottom-20 sm:bottom-5"}`}>{noteState && <p className="flex items-center gap-4 rounded-full bg-[#2b2925] px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
     </div>
   );
 }
 
-function Builder({ items, onClose, onSave }: { items: Item[]; onClose: () => void; onSave: (ids: string[], name: string) => Promise<void> }) {
-  const [ids, setIds] = useState<string[]>([]);
-  const [name, setName] = useState("");
+function Builder({ items, outfit, onClose, onSave }: { items: Item[]; outfit?: Outfit; onClose: () => void; onSave: (ids: string[], name: string) => Promise<void> }) {
+  const [ids, setIds] = useState<string[]>(outfit?.itemIds ?? []);
+  const [name, setName] = useState(outfit?.name ?? "");
   return (
-    <Modal title="Armar outfit" onClose={onClose}>
+    <Modal title={outfit ? "Editar outfit" : "Armar outfit"} onClose={onClose}>
       <input aria-label="Nombre del outfit" className="campo mb-3" placeholder="Nombre (opcional)" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
       <div className="grid max-h-[50dvh] grid-cols-3 gap-2 overflow-y-auto p-1">
         {items.map((i) => (
           <button key={i.id} type="button" aria-pressed={ids.includes(i.id)} aria-label={i.name} onClick={() => setIds((p) => (p.includes(i.id) ? p.filter((x) => x !== i.id) : [...p, i.id]))}
-            className="overflow-hidden rounded-xl outline-pino aria-pressed:outline-3"><Photo blob={i.photo} alt="" className="aspect-square w-full" /></button>
+            className="overflow-hidden rounded-xl outline-marca aria-pressed:outline-3"><Photo blob={i.photo} alt="" className="aspect-square w-full" /></button>
         ))}
       </div>
       <button className="btn mt-4 w-full py-3" disabled={ids.length < 2} onClick={() => onSave(ids, name)}>{ids.length < 2 ? "Elige al menos dos prendas" : `Guardar con ${ids.length} prendas`}</button>

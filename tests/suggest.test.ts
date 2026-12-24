@@ -73,3 +73,17 @@ test("maleta: cubre todos los días con pocas prendas y repite lo de abajo", () 
   assert.equal(n("Zapatos"), 1); assert.equal(n("Abrigos"), 1); assert.ok(n("Pantalones") <= 2); assert.ok(n("Remeras") + n("Camisas") >= 3);
   assert.deepEqual(planTrip([], [cold], "Casual", now), { plan: [null], pack: [] });
 });
+test("no me gusta: esa pareja no vuelve en ningún lado", () => {
+  const c = closet(), first = suggest(c, cold, "Casual", now).suggestions[0], avoid = new Set([first.base]);
+  assert.equal(first.base.split("+").length, 2);
+  for (const s of suggest(c, cold, "Casual", now, 50, undefined, avoid).suggestions) assert.notEqual(s.base, first.base);
+  for (const s of planWeek(c, [cold, cold, cold], "Casual", now, avoid)) assert.notEqual(s!.base, first.base);
+  const all = new Set(suggest(c, cold, "Casual", now, 500).suggestions.map((s) => s.base));
+  assert.equal(suggest(c, cold, "Casual", now, 3, undefined, all).suggestions.length, 0);
+});
+test("rápido con 600 prendas", () => {
+  const cats = ["Remeras", "Camisas", "Buzos", "Pantalones", "Shorts", "Vestidos", "Abrigos", "Zapatos", "Accesorios"] as const, cols = ["Negro", "Azul", "Rojo", "Beige", "Verde"];
+  const c = Array.from({ length: 600 }, (_, i) => it(cats[i % 9], cols[i % 5], ((i % 3) + 1) as 1 | 2 | 3)), t = performance.now();
+  planWeek(c, Array(7).fill(cold), "Casual", now); planTrip(c, Array(14).fill(cold), "Casual", now);
+  assert.ok(performance.now() - t < 3000, `${performance.now() - t} ms`);
+});

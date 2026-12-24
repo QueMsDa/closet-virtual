@@ -1,24 +1,41 @@
 @import "tailwindcss";
 
-@theme inline {
-  --font-sans: var(--font-geist-sans);
+@theme inline { --font-sans: var(--font-geist-sans); }
+@theme {
   --color-pino: #1f3d36;
   --color-pino2: #2f5a50;
+  --color-marca: #1f3d36;
   --color-lino: #f7f5f1;
+  --color-carta: #ffffff;
   --color-linea: #e4dfd5;
   --color-tinta: #23211d;
   --color-suave: #6b665c;
+  --color-alerta: #b42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-pino: #2c5c50;
+    --color-pino2: #3a7465;
+    --color-marca: #9ccfc0;
+    --color-lino: #151817;
+    --color-carta: #1f2422;
+    --color-linea: #353c39;
+    --color-tinta: #eceae4;
+    --color-suave: #a5aaa3;
+    --color-alerta: #ff9a8f;
+  }
 }
 
-body { font-family: var(--font-geist-sans), Arial, sans-serif; background: #f7f5f1; color: #23211d; }
+:root { color-scheme: light dark; }
+body { font-family: var(--font-geist-sans), Arial, sans-serif; background: var(--color-lino); color: var(--color-tinta); }
 button:not(:disabled), select, label[for] { cursor: pointer; }
-:focus-visible { outline: 2px solid #2f5a50; outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--color-marca); outline-offset: 2px; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
 
 @layer components {
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-pino px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-pino2 disabled:opacity-50; }
-  .btn2 { @apply inline-flex items-center justify-center gap-2 rounded-full border border-linea bg-white px-4 py-2 text-sm font-medium transition-colors hover:border-pino2 disabled:opacity-50; }
-  .campo { @apply w-full rounded-xl border border-linea bg-white px-3 py-2.5 text-base sm:text-sm; }
-  .chip { @apply shrink-0 rounded-full border border-linea bg-white px-3.5 py-1.5 text-sm transition-colors hover:border-pino2 aria-pressed:border-pino aria-pressed:bg-pino aria-pressed:text-white; }
+  .btn2 { @apply inline-flex items-center justify-center gap-2 rounded-full border border-linea bg-carta px-4 py-2 text-sm font-medium transition-colors hover:border-pino2 disabled:opacity-50; }
+  .campo { @apply w-full rounded-xl border border-linea bg-carta px-3 py-2.5 text-base sm:text-sm; }
+  .chip { @apply shrink-0 rounded-full border border-linea bg-carta px-3.5 py-1.5 text-sm transition-colors hover:border-pino2 aria-pressed:border-pino aria-pressed:bg-pino aria-pressed:text-white; }
 }

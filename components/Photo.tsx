@@ -9,5 +9,5 @@ export default function Photo({ blob, alt, className = "" }: { blob: Blob; alt: 
     return () => URL.revokeObjectURL(url);
   }, [blob]);
   // eslint-disable-next-line @next/next/no-img-element
-  return <img ref={ref} alt={alt} className={`object-cover ${className}`} />;
+  return <img ref={ref} loading="lazy" decoding="async" alt={alt} className={`object-cover ${className}`} />;
 }
