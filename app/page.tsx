@@ -20,6 +20,7 @@ const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").
 const canSend = () => typeof navigator !== "undefined" && !!navigator.canShare?.({ files: [new File(["x"], "x.txt", { type: "text/plain" })] }) && matchMedia("(pointer: coarse)").matches;
 interface InstallEvent extends Event { prompt: () => Promise<void> }
 const NUBE: Partial<Record<Estado, string>> = { guardando: "Guardando…", guardado: "Guardado en la nube", sin_internet: "Se subirá al volver internet", llena: "La nube está llena: lo nuevo queda solo en este equipo", falla: "La nube no responde; reintentando" };
+const watchHash = (f: () => void) => { window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); };
 const watchNet = (f: () => void) => { window.addEventListener("online", f); window.addEventListener("offline", f); return () => { window.removeEventListener("online", f); window.removeEventListener("offline", f); }; };
 
 export default function Home() {
@@ -46,6 +47,9 @@ export default function Home() {
   const online = useSyncExternalStore(watchNet, () => navigator.onLine, () => true);
   const nube = useSyncExternalStore(oirEstado, leerEstado, () => "iniciando" as Estado);
   const [connecting, setConnecting] = useState(false);
+  // El enlace /#nube abre directamente la pantalla de la clave.
+  const [linked, setLinked] = useState(true);
+  const wantsCloud = useSyncExternalStore(watchHash, () => location.hash === "#nube", () => false) && linked && nube === "desconectado";
   const file = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => { const [i, o] = await Promise.all([all<Item>("items"), all<Outfit>("outfits")]); setItems(i); setOutfits(o); }, []);
@@ -239,7 +243,7 @@ export default function Home() {
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={(id) => del(id)} onWash={wash}
         onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
-      {connecting && <Cloud onClose={() => setConnecting(false)} onDone={() => { setConnecting(false); refresh(); }} />}
+      {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={() => { setConnecting(false); setLinked(false); refresh(); setNote("Listo: tu ropa se guarda en la nube"); }} />}
       {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}
       <div role="status" className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${picked && tab === "prendas" ? "bottom-56 sm:bottom-36" : "bottom-20 sm:bottom-5"}`}>{noteState && <p className="flex items-center gap-4 rounded-full bg-[#2b2925] px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
     </div>

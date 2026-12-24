@@ -13,7 +13,13 @@ const files = walk("out").sort()
 writeFileSync("out/sw.js", `const CACHE = "mi-closet-${h.digest("hex").slice(0, 12)}";
 const FILES = ${JSON.stringify(files)};
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())));
-self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith("mi-closet-") && x !== CACHE).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
+// Si había una versión anterior, recarga las ventanas abiertas para que la nueva se vea de inmediato.
+self.addEventListener("activate", (e) => e.waitUntil((async () => {
+  const old = (await caches.keys()).filter((x) => x.startsWith("mi-closet-") && x !== CACHE);
+  await Promise.all(old.map((x) => caches.delete(x)));
+  await self.clients.claim();
+  if (old.length) for (const c of await self.clients.matchAll({ type: "window" })) c.navigate(c.url).catch(() => {});
+})()));
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin) return;
