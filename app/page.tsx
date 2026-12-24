@@ -1,15 +1,18 @@
 "use client";
-import { CloudSun, Download, Heart, Plus, Shirt, Trash2, Upload, WifiOff } from "lucide-react";
+import { Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Plus, Shirt, Trash2, Upload, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import Cloud from "@/components/Cloud";
 import ItemForm from "@/components/ItemForm";
 import Modal from "@/components/Modal";
 import Photo from "@/components/Photo";
 import Suggestions from "@/components/Suggestions";
+import { iniciarNube, leerEstado, oirEstado, type Estado } from "@/lib/nube";
 import { all, backup, put, remove, restore } from "@/lib/store";
 import { CATEGORIES, type Category, type Item, type Outfit } from "@/lib/types";
 
 type Tab = "prendas" | "sugerencias" | "outfits";
 interface InstallEvent extends Event { prompt: () => Promise<void> }
+const NUBE: Partial<Record<Estado, string>> = { guardando: "Guardando…", guardado: "Guardado en la nube", sin_internet: "Se subirá al volver internet", falla: "La nube no responde; reintentando" };
 const watchNet = (f: () => void) => { window.addEventListener("online", f); window.addEventListener("offline", f); return () => { window.removeEventListener("online", f); window.removeEventListener("offline", f); }; };
 
 export default function Home() {
@@ -23,6 +26,8 @@ export default function Home() {
   const [note, setNote] = useState("");
   const [install, setInstall] = useState<InstallEvent | null>(null);
   const online = useSyncExternalStore(watchNet, () => navigator.onLine, () => true);
+  const nube = useSyncExternalStore(oirEstado, leerEstado, () => "iniciando" as Estado);
+  const [connecting, setConnecting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => { const [i, o] = await Promise.all([all<Item>("items"), all<Outfit>("outfits")]); setItems(i); setOutfits(o); }, []);
@@ -34,9 +39,10 @@ export default function Home() {
     window.addEventListener("beforeinstallprompt", h);
     return () => window.removeEventListener("beforeinstallprompt", h);
   }, []);
+  useEffect(() => iniciarNube(refresh), [refresh]);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(""), 5000); return () => clearTimeout(t); }, [note]);
 
-  async function save(i: Item) { await put("items", i); navigator.storage?.persist?.(); await refresh(); setEditing(null); setNote("Prenda guardada en este dispositivo"); }
+  async function save(i: Item) { await put("items", i); navigator.storage?.persist?.(); await refresh(); setEditing(null); setNote("Prenda guardada"); }
   async function del(id: string) {
     await remove("items", id);
     const touched = outfits.filter((o) => o.itemIds.includes(id)).map((o) => ({ ...o, itemIds: o.itemIds.filter((x) => x !== id) }));
@@ -67,9 +73,17 @@ export default function Home() {
       <header className="flex flex-wrap items-center gap-3 py-5">
         <h1 className="mr-auto text-2xl font-semibold tracking-tight">Mi Closet</h1>
         {!online && <span className="flex items-center gap-1.5 text-sm text-suave"><WifiOff size={15} />Sin internet</span>}
+        {online && NUBE[nube] && <span className="flex items-center gap-1.5 text-sm text-suave">{nube === "falla" || nube === "sin_internet" ? <CloudOff size={15} /> : <CloudIcon size={15} />}{NUBE[nube]}</span>}
         {install && <button className="btn2" onClick={() => { install.prompt(); setInstall(null); }}><Download size={16} />Instalar</button>}
         <button className="btn" onClick={() => setEditing("new")}><Plus size={16} />Agregar</button>
       </header>
+
+      {nube === "desconectado" && (
+        <section className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-white p-4">
+          <p className="mr-auto max-w-xl text-sm">Tus prendas están solo en este equipo. Guárdalas en la nube para no perderlas y verlas en tu celular y tu PC.</p>
+          <button className="btn" onClick={() => setConnecting(true)}><CloudIcon size={16} />Guardar en la nube</button>
+        </section>
+      )}
 
       <nav className="mb-5 flex gap-1 border-b border-linea" aria-label="Secciones">
         {([["prendas", "Prendas", Shirt], ["sugerencias", "Qué me pongo", CloudSun], ["outfits", "Outfits", Heart]] as const).map(([id, label, Icon]) => (
@@ -105,7 +119,7 @@ export default function Home() {
           {!shown.length && (
             <div className="rounded-3xl border border-linea bg-white px-6 py-14 text-center">
               <p className="text-lg font-medium">{items.length ? "No hay prendas con ese filtro" : "Empieza con tu primera prenda"}</p>
-              {!items.length && <><p className="mx-auto mt-1 mb-5 max-w-sm text-sm text-suave">Tómale una foto. Se guarda en este dispositivo y funciona sin internet.</p><button className="btn" onClick={() => setEditing("new")}><Plus size={16} />Agregar prenda</button></>}
+              {!items.length && <><p className="mx-auto mt-1 mb-5 max-w-sm text-sm text-suave">Tómale una foto. Funciona también sin internet.</p><button className="btn" onClick={() => setEditing("new")}><Plus size={16} />Agregar prenda</button></>}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
@@ -125,13 +139,14 @@ export default function Home() {
       )}
 
       <footer className="mt-12 flex flex-wrap items-center gap-2 border-t border-linea pt-5 text-sm text-suave">
-        <p className="mr-auto max-w-md">Tus prendas se guardan solo en este dispositivo. Para pasarlas a otro, descarga una copia y cárgala allá.</p>
+        <p className="mr-auto max-w-md">{nube === "desconectado" ? "También puedes descargar una copia de tus prendas en un archivo." : "Tus prendas se guardan en este equipo y en tu nube privada. Si quieres, descarga además una copia."}</p>
         <button className="btn2 text-tinta" disabled={!items?.length} onClick={exportAll}><Download size={16} />Descargar copia</button>
         <button className="btn2 text-tinta" onClick={() => file.current?.click()}><Upload size={16} />Cargar copia</button>
         <input ref={file} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { importAll(e.target.files?.[0]); e.target.value = ""; }} />
       </footer>
 
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={del} />}
+      {connecting && <Cloud onClose={() => setConnecting(false)} onDone={() => { setConnecting(false); refresh(); }} />}
       {building && items && <Builder items={items} onClose={() => setBuilding(false)} onSave={async (ids, n) => { await saveOutfit(ids, n); setBuilding(false); }} />}
       <div role="status" className="pointer-events-none fixed inset-x-0 bottom-5 z-10 flex justify-center px-4">{note && <p className="rounded-full bg-tinta px-5 py-2.5 text-sm text-white shadow-lg">{note}</p>}</div>
     </div>
