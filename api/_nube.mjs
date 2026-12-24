@@ -3,7 +3,15 @@ import { promisify } from "node:util";
 import pg from "pg";
 
 const derive = promisify(scrypt);
-const URL_BASE = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+/** Vercel puede agregar un prefijo al nombre (p. ej. STORAGE_DATABASE_URL): se busca por contenido. */
+export function buscarUrl(env) {
+  const esPg = (v) => /^postgres(ql)?:\/\//.test(v ?? "");
+  for (const k of ["DATABASE_URL", "POSTGRES_URL"]) if (esPg(env[k])) return env[k];
+  const otras = Object.keys(env).filter((k) => esPg(env[k])).sort();
+  const k = otras.find((x) => !/UNPOOLED|NON_POOLING|PRISMA|NO_SSL/.test(x)) ?? otras[0];
+  return k && env[k];
+}
+const URL_BASE = buscarUrl(process.env);
 let pool, override, ready;
 
 /** Solo para pruebas: usa otra base en vez de Postgres. */
