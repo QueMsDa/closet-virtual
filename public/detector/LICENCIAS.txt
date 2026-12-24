@@ -1,0 +1,2 @@
+u2netp.onnx: modelo U2-Net (Xuebin Qin y otros), licencia Apache 2.0, en la versión de github.com/danielgatis/rembg.
+ort*.js, ort.wasm: ONNX Runtime Web, Microsoft, licencia MIT.

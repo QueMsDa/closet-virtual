@@ -25,7 +25,14 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
       for (const f of files) {
         const r = await processPhoto(f).catch(() => null);
         if (!alive) return;
-        if (r) setRows((p) => [...p, { id: nuevoId(), ...r, category: "Remeras" }]); else setFailed((p) => [...p, f.name]);
+        if (r) {
+          const id = nuevoId();
+          setRows((p) => [...p, { id, ...r, category: "Remeras" }]);
+          const c = await removeBackground(r.photo).catch(() => null);
+          if (!alive) return;
+          setRows((p) => p.map((x) => (x.id !== id ? x : c ? { ...x, photo: c.photo, color: x.color === r.color ? c.color : x.color, clean: c, original: r } : { ...x, clean: null })));
+          if (c) setCleaned(true);
+        } else setFailed((p) => [...p, f.name]);
         setDone((n) => n + 1);
       }
     })();
@@ -40,7 +47,7 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
       await onSave(rows.map((r, n) => ({ id: r.id, photo: r.photo, color: r.color, category: r.category, name: autoName(r.category, r.color), warmth: defaultWarmth(r.category), occasions: ["Casual"], favorite: false, worn: 0, lastWorn: null, createdAt: now - n })));
     } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
   }
-  /** Se quita solo donde el fondo es liso; las demás fotos quedan como estaban. */
+  /** Alterna entre las fotos sin fondo y las originales. */
   async function toggleClean() {
     if (cleaned) { setRows((p) => p.map((r) => (r.original ? { ...r, ...r.original, original: undefined } : r))); return setCleaned(false); }
     setBusy(true);
@@ -54,7 +61,7 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
 
   return (
     <Modal title={`Agregar ${files.length} prendas`} onClose={onClose}>
-      <p className="mb-3 text-sm text-suave">{loading ? `Preparando foto ${done + 1} de ${files.length}…` : "Revisa el tipo y el color. Lo demás lo puedes cambiar después."}</p>
+      <p className="mb-3 text-sm text-suave">{loading ? `Preparando y quitando el fondo: foto ${done + 1} de ${files.length}…` : "Revisa el tipo y el color. Lo demás lo puedes cambiar después."}</p>
       {!loading && rows.length > 0 && <button type="button" className="btn2 mb-3 w-full" disabled={busy} onClick={toggleClean}>{cleaned ? "Volver a las fotos originales" : busy ? "Quitando fondos…" : "Quitar el fondo de todas"}</button>}
       <ul className="space-y-2">
         {rows.map((r, n) => (

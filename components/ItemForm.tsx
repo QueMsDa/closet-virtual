@@ -1,6 +1,6 @@
 "use client";
 import { Camera, Eraser, RotateCw, Sparkles, Undo2, Trash2, WashingMachine } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { nuevoId } from "@/lib/id";
 import { COLOR_NAMES } from "@/lib/colors";
 import { processPhoto, removeBackground, rotate } from "@/lib/photo";
@@ -22,16 +22,31 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
   const [original, setOriginal] = useState<{ photo: Blob; color: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [erasing, setErasing] = useState(false);
+  const turnOf = useRef(0); // descarta el resultado si la foto cambió mientras tanto
   const [confirm, setConfirm] = useState(false);
 
   async function choose(f?: File) {
     if (!f) return;
-    setBusy(true); setError("");
-    try { const r = await processPhoto(f); setPhoto(r.photo); setColor(r.color); setOriginal(null); }
+    const n = ++turnOf.current;
+    setBusy(true); setError(""); setErasing(false);
+    let r;
+    try { r = await processPhoto(f); setPhoto(r.photo); setColor(r.color); setOriginal(null); }
     catch (e) { setError(e instanceof Error ? e.message : "No se pudo leer la foto"); }
     setBusy(false);
+    if (r && n === turnOf.current) await clean(r, true);
   }
 
+  /** Se puede guardar sin esperar: en ese caso queda la foto original. */
+  async function clean(from: { photo: Blob; color: string }, auto: boolean) {
+    const n = ++turnOf.current;
+    setErasing(true); setError("");
+    const r = await removeBackground(from.photo).catch(() => null);
+    if (n !== turnOf.current) return;
+    setErasing(false);
+    if (r) { setOriginal(from); setPhoto(r.photo); setColor((c) => (c === from.color ? r.color : c)); }
+    else if (!auto) setError("No se distingue bien la prenda. Prueba con más luz y con la prenda sola en la foto.");
+  }
   async function turn() {
     if (!photo) return;
     setBusy(true);
@@ -41,11 +56,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
   async function erase() {
     if (!photo) return;
     if (original) { setPhoto(original.photo); setColor(original.color); return setOriginal(null); }
-    setBusy(true); setError("");
-    const r = await removeBackground(photo).catch(() => null);
-    if (r) { setOriginal({ photo, color }); setPhoto(r.photo); setColor(r.color); }
-    else setError("El fondo de esta foto no es liso. Prueba con la prenda sobre una pared o una cama de un solo color.");
-    setBusy(false);
+    await clean({ photo, color }, false);
   }
 
   async function submit(e: React.FormEvent) {
@@ -73,7 +84,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
           {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />{busy ? "Preparando la foto…" : item ? "Cambiar la foto" : "Elige una o varias fotos"}</>}
           <input type="file" accept="image/*,.heic,.heif" multiple={!item} className="sr-only" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length > 1) onMany(f); else choose(f[0]); }} />
         </label>
-        {photo && <div className="flex gap-2"><button type="button" className="btn2 flex-1" disabled={busy} onClick={erase}>{original ? <><Undo2 size={16} />Volver a la foto original</> : <><Eraser size={16} />Quitar el fondo</>}</button><button type="button" className="btn2" disabled={busy} onClick={turn}><RotateCw size={16} />Girar</button></div>}
+        {photo && <div className="flex gap-2"><button type="button" className="btn2 flex-1" disabled={busy || erasing} onClick={erase}>{erasing ? "Quitando el fondo…" : original ? <><Undo2 size={16} />Volver a la foto original</> : <><Eraser size={16} />Quitar el fondo</>}</button><button type="button" className="btn2" disabled={busy || erasing} onClick={turn}><RotateCw size={16} />Girar</button></div>}
         <label className="block text-sm font-medium">Nombre (opcional)
           <input className="campo mt-1 font-normal" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Ej.: camisa celeste de lino" />
         </label>

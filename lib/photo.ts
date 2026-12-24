@@ -1,4 +1,5 @@
 import { nearestColor } from "./colors";
+import { ampliar, detectar, limpiar } from "./detector";
 import { backgroundMask } from "./fondo";
 
 const SIZE = 900;
@@ -38,26 +39,43 @@ export async function processPhoto(file: File): Promise<{ photo: Blob; color: st
   return { photo, color };
 }
 
-/** Deja la prenda sobre blanco y centrada. Devuelve null si el fondo no es liso. */
+/**
+ * Qué tan "prenda" es cada punto de la foto. El detector reconoce la prenda sobre cualquier fondo; si el
+ * fondo es liso y ambos coinciden, se usa el recorte por color, que sigue mejor el borde.
+ */
+async function silueta(c: HTMLCanvasElement, px: Uint8ClampedArray, w: number, h: number): Promise<Float32Array | null> {
+  const liso = backgroundMask(px, w, h), cruda = await detectar(c), limpia = cruda && limpiar(cruda);
+  const forma = limpia && ampliar(limpia, w, h);
+  if (!liso) return forma;
+  if (forma) {
+    let ambos = 0, alguno = 0;
+    for (let i = 0; i < forma.length; i++) { const a = forma[i] > 0.5, b = !liso[i]; if (a && b) ambos++; if (a || b) alguno++; }
+    if (ambos / alguno < 0.97) return forma;
+    return forma.map((v, i) => (v > 0 && !liso[i] ? 1 : 0)); // lo que está lejos de la prenda se descarta
+  }
+  return Float32Array.from(liso, (v) => 1 - v);
+}
+
+/** Deja la prenda sobre blanco y centrada. Devuelve null si no se distingue la prenda. */
 export async function removeBackground(photo: Blob): Promise<{ photo: Blob; color: string } | null> {
   const bmp = await createImageBitmap(photo), w = bmp.width, h = bmp.height;
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const x = c.getContext("2d", { willReadFrequently: true })!;
   x.drawImage(bmp, 0, 0); bmp.close();
-  const img = x.getImageData(0, 0, w, h), px = img.data, mask = backgroundMask(px, w, h);
+  const img = x.getImageData(0, 0, w, h), px = img.data, mask = await silueta(c, px, w, h);
   if (!mask) return null;
   const votes: Record<string, number> = {};
   let x0 = w, x1 = 0, y0 = h, y1 = 0;
   for (let i = 0; i < mask.length; i++) {
     const cx = i % w, cy = (i / w) | 0;
-    if (!mask[i]) {
+    if (mask[i] > 0.5) {
       if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cy < y0) y0 = cy; if (cy > y1) y1 = cy;
       if (i % 7 === 0) { const n = nearestColor(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]); votes[n] = (votes[n] ?? 0) + 1; }
     }
-    // Borde suave: transparencia según cuántos vecinos son fondo.
+    // Borde suave: promedio de los vecinos, sin crecer hacia el fondo.
     let bg = 0, n = 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const a = cx + dx, b = cy + dy; if (a >= 0 && b >= 0 && a < w && b < h) { bg += mask[b * w + a]; n++; } }
-    px[i * 4 + 3] = mask[i] ? 0 : Math.round(255 * (1 - bg / n));
+    px[i * 4 + 3] = Math.round(255 * Math.min(mask[i], bg / n));
   }
   x.putImageData(img, 0, 0);
   const cw = x1 - x0 + 1, ch = y1 - y0 + 1, pad = Math.round(Math.max(cw, ch) * 0.07);
