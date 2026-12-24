@@ -53,6 +53,16 @@ function centro(r: Recorte, a: number, b: number, entero = false) {
   }
   return { ancho: mediana(anchos) || w, eje: mediana(ejes) || w / 2 };
 }
+/**
+ * Ancho del torso de una prenda de arriba. Con las mangas pegadas al cuerpo la silueta es una sola pieza, mucho más
+ * ancha que un torso: ahí se calcula por el largo, y lo que sobra a los lados son las mangas.
+ */
+function torso(r: Recorte) {
+  const m = centro(r, 0.6, 0.85), { width: w, height: h } = r.img;
+  let sueltas = 0;
+  for (let i = 0; i <= 20; i++) if (tramos(r, h * (0.3 + i * 0.025)).length >= 3) sueltas++;
+  return sueltas < 3 && m.ancho > h * 0.86 ? { ancho: h * 0.72, eje: (centro(r, 0.02, 0.12).eje + w / 2) / 2, junta: true } : { ...m, junta: false };
+}
 /** Dibuja la prenda fila por fila para que siga el ancho del cuerpo. */
 function ajustar(r: Recorte, y0: number, y1: number, eje: number, escala: (y: number) => number) {
   const c = lienzo(ANCHO, ALTO), x = c.getContext("2d", { willReadFrequently: true })!, { width: w, height: h } = r.img;
@@ -98,14 +108,16 @@ function curvar(c: HTMLCanvasElement, y0: number, medio: number, cuanto: number)
 /** Da volumen: cada pieza (torso, manga o pierna) se aclara al centro y se oscurece hacia sus bordes. */
 function redondear(c: HTMLCanvasElement, fuerza: number) {
   const x = c.getContext("2d", { willReadFrequently: true })!, d = x.getImageData(0, 0, ANCHO, ALTO), p = d.data;
-  let antes: number[][] = [];
+  let antes: number[][] = [], ini = -1;
   for (let y = 0; y < ALTO; y++) {
     const t: number[][] = [];
     for (let i = 0, a = -1; i <= ANCHO; i++) { const on = i < ANCHO && p[(y * ANCHO + i) * 4 + 3] > 100; if (on && a < 0) a = i; else if (!on && a >= 0) { t.push([a, i, a, i]); a = -1; } }
+    if (ini < 0 && t.length) ini = y;
+    const paso = y - ini < 45 ? 0.3 : 0.05; // al comienzo la prenda se abre de golpe
     for (const q of t) {
       // Bordes suavizados con la fila anterior: el sombreado no salta donde se juntan manga y torso.
-      const v = antes.find((e) => e[0] < q[1] && e[1] > q[0]);
-      if (v) { q[2] = v[2] + (q[0] - v[2]) * 0.05; q[3] = v[3] + (q[1] - v[3]) * 0.05; }
+      const v = antes.reduce<number[] | null>((m, e) => (e[0] < q[1] && e[1] > q[0] && (!m || e[1] - e[0] > m[1] - m[0]) ? e : m), null);
+      if (v) { q[2] = v[2] + (q[0] - v[2]) * paso; q[3] = v[3] + (q[1] - v[3]) * paso; }
       const m = (q[2] + q[3]) / 2, r = Math.max(4, (q[3] - q[2]) / 2);
       for (let i = q[0]; i < q[1]; i++) {
         const u = Math.min(1, Math.abs(i - m) / r), z = 1 - fuerza * u ** 3, l = 9 * fuerza * (1 - u) * (i < m ? 1 : 0.4), k = (y * ANCHO + i) * 4;
@@ -221,32 +233,37 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
 
   // Ropa de arriba, ya con la forma del cuerpo.
   const arriba = tops.map(({ tipo, r, ajuste: j = SIN_AJUSTE }, n) => {
-    const o = ARRIBA[tipo]!, m = centro(r, 0.6, 0.85), dentro = !!a.dentro && !!bajo && (tipo === "Remeras" || tipo === "Camisas");
+    const o = ARRIBA[tipo]!, m = torso(r), dentro = !!a.dentro && !!bajo && (tipo === "Remeras" || tipo === "Camisas");
     // Metida en el pantalón, la tela se recoge hacia la cintura.
-    const cuerpo = (y: number) => (dentro && y > 405 ? medio(Math.min(515, y)) * (1.05 + (o.holgura * j.ancho - 1.05) * Math.max(0, 1 - (y - 405) / 45)) : suelto(y)), suelto = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura * j.ancho, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
+    const cuerpo = (y: number) => (dentro && !m.junta && y > 405 ? medio(Math.min(515, y)) * (1.05 + (o.holgura * j.ancho - 1.05) * Math.max(0, 1 - (y - 405) / 45)) : suelto(y)), suelto = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura * j.ancho, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
     const alto = Math.min(o.max, Math.max(o.min, (r.img.height * ancho(400)) / j.ancho)) * j.largo, y0 = 178 + j.y, c = redondear(bajarMangas(curvar(ajustar(r, y0, Math.min(ALTO, y0 + alto), m.eje, ancho), y0, cuerpo(410), 0.03 + 0.012 * a.panza), cuerpo, y0), 0.3);
     if (n < tops.length - 1) { // lo de abajo no asoma por las mangas de lo de encima
       const t = c.getContext("2d")!; t.globalCompositeOperation = "destination-in"; tronco(t, medio, 160, y0 + alto + 6, 6);
     }
     if (dentro) { // lo que va metido no asoma por los lados del pantalón
-      const t = c.getContext("2d")!, m = cuerpo(480) + 12; t.globalCompositeOperation = "destination-out"; t.fillStyle = "#000"; t.fillRect(CX - m, 446 + (bajo.ajuste?.y ?? 0) + 14, m * 2, ALTO); t.globalCompositeOperation = "source-over";
+      const t = c.getContext("2d")!, w = m.junta ? medio(480) * 1.05 : cuerpo(480) + 12; t.globalCompositeOperation = "destination-out"; t.fillStyle = "#000"; t.fillRect(CX - w, 446 + (bajo.ajuste?.y ?? 0) + 14, w * 2, ALTO); t.globalCompositeOperation = "source-over";
     }
     return { c, borde: cuerpo, dentro };
   });
 
   // Pantalón: las piernas del muñeco siguen a las de la prenda.
   const cadera = medio(515);
-  let tobillo = cadera * 0.56, abajo: HTMLCanvasElement | null = null;
+  let tobillo = cadera * 0.56, pies: Punto = [-tobillo, tobillo], piel0 = 545, abajo: HTMLCanvasElement | null = null;
   if (bajo) {
     const m = centro(bajo.r, 0.12, 0.24, true), largo = bajo.tipo === "Pantalones", j = bajo.ajuste ?? SIN_AJUSTE, y0 = 446 + j.y, y1 = Math.min(ALTO, y0 + (largo ? 522 : 259) * j.largo);
     const s = (2 * cadera * 1.06 * j.ancho) / m.ancho;
     // La cintura de la prenda suele ser más angosta que la cadera: arriba se abre hasta cubrir el cuerpo.
-    const extremo = (y: number) => { const t = tramos(bajo.r, ((y - y0) / (y1 - y0)) * bajo.r.img.height); return t.length ? t[t.length - 1][1] - t[0][0] : m.ancho; };
-    abajo = ajustar(bajo.r, y0, y1, m.eje, (y) => (y < 530 ? Math.min(s * 1.6, Math.max(s, (2 * medio(y) * 1.07 * j.ancho) / Math.max(1, extremo(y)))) : s));
+    // Se mide un poco más abajo del borde: una cintura inclinada empieza con filas muy cortas.
+    const extremo = (y: number) => { const t = tramos(bajo.r, ((Math.max(y, y0 + 16) - y0) / (y1 - y0)) * bajo.r.img.height); return t.length ? t[t.length - 1][1] - t[0][0] : m.ancho; };
+    abajo = ajustar(bajo.r, y0, y1, m.eje, (y) => s + (Math.min(s * 1.6, Math.max(s, (2 * medio(y) * 1.07 * j.ancho) / Math.max(1, extremo(y)))) - s) * Math.min(1, Math.max(0, (570 - y) / 70)));
     abajo = redondear(abajo, 0.42);
     const t = tramos(bajo.r, bajo.r.img.height * 0.93);
     const paso = t.length >= 2 ? ((t[t.length - 1][0] + t[t.length - 1][1] - t[0][0] - t[0][1]) / 4) * s : t.length ? ((t[0][1] - t[0][0]) / 4) * s : tobillo;
     tobillo = Math.min(cadera * 1.15, Math.max(24, largo ? paso : cadera * 0.5 + (paso - cadera * 0.5) * 1.5));
+    pies = [-tobillo, tobillo];
+    // Cada pie sale por el centro de su botamanga, aunque el pantalón no esté parejo en la foto.
+    if (largo && t.length >= 2) pies = [t[0], t[t.length - 1]].map(([p, q]) => ((p + q) / 2 - m.eje) * s) as Punto;
+    piel0 = y1 - (largo ? 34 : 60); // bajo la prenda no se dibuja la pierna: así no asoma por los costados
   }
 
   // Brazos: apuntan hacia donde va la manga más larga.
@@ -265,14 +282,19 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
   x.fillStyle = "rgba(0,0,0,.13)"; x.beginPath(); x.ellipse(CX, 1012, 190, 17, 0, 0, 7); x.fill();
   x.fillStyle = a.piel;
   for (const l of [-1, 1]) {
-    miembro(x, [CX + l * cadera * 0.5, 545], [CX + l * (cadera * 0.5 + tobillo) / 2, 745], cadera * 0.47, 33 + k * 8, a.piel);
-    miembro(x, [CX + l * (cadera * 0.5 + tobillo) / 2, 745], [CX + l * tobillo, 965], 33 + k * 8, 19 + k * 3, a.piel);
-    if (!zapatos) pie(x, CX + l * (tobillo + 5), l, a.piel);
+    const t = pies[l < 0 ? 0 : 1], rodilla: Punto = [CX + (l * cadera * 0.5 + t) / 2, 745];
+    x.save(); x.beginPath(); x.rect(0, bajo ? piel0 : 0, ANCHO, ALTO); x.clip();
+    miembro(x, [CX + l * cadera * 0.5, 545], rodilla, cadera * 0.47, 33 + k * 8, a.piel);
+    miembro(x, rodilla, [CX + t, 965], 33 + k * 8, 19 + k * 3, a.piel);
+    x.restore();
+    if (!zapatos) pie(x, CX + t + l * 5, l, a.piel);
   }
   for (const { h, c, m, tapado, larga } of brazos) { if (larga) continue; if (!tapado) miembro(x, h, c, 29 + k * 6, 23 + k * 5, a.piel); miembro(x, c, m, (tapado ? 20 : 23) + k * 5, 15 + k * 2, a.piel); }
   const cuello = x.createLinearGradient(0, 150, 0, 205); cuello.addColorStop(0, tono(a.piel, -0.38)); cuello.addColorStop(1, a.piel);
-  x.fillStyle = cuello; x.beginPath(); x.moveTo(CX - 33, 130); x.lineTo(CX + 33, 130); x.quadraticCurveTo(CX + 33, 182, CX + 62, 198); x.lineTo(CX - 62, 198); x.quadraticCurveTo(CX - 33, 182, CX - 33, 130); x.fill();
-  tronco(x, medio, 186, 540);
+  x.fillStyle = cuello; x.beginPath(); x.moveTo(CX - 33, 130); x.lineTo(CX + 33, 130); const vestido = brazos.every((b) => b.tapado), ala = vestido ? 40 : 62;
+  x.quadraticCurveTo(CX + 33, 182, CX + ala, 198); x.lineTo(CX - ala, 198); x.quadraticCurveTo(CX - 33, 182, CX - 33, 130); x.fill();
+  // Con mangas, solo se ve piel en el escote.
+  if (vestido) { x.beginPath(); x.moveTo(CX - 40, 196); x.lineTo(CX + 40, 196); x.lineTo(CX + 26, 262); x.lineTo(CX - 26, 262); x.fill(); } else tronco(x, medio, 186, 540);
 
   // Ropa base gris, para lo que no se haya elegido.
   if (!bajo) { x.fillStyle = "#6d7278"; for (const l of [-1, 1]) miembro(x, [CX + l * cadera * 0.5, 540], [CX + l * (cadera * 0.5 + tobillo) / 2, 690], cadera * 0.51, 46 + k * 9); tronco(x, medio, 455, 560, 2); }
@@ -287,7 +309,7 @@ export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImage
     const { ancho: ja, y: jy } = zapatos.ajuste ?? SIN_AJUSTE, { width: w, height: h } = zapatos.r.img, mitad = tramos(zapatos.r, h * 0.5), par = mitad.length === 2 && tramos(zapatos.r, h * 0.8).length === 2;
     if (par) { // cada zapato en su pie
       const corte = (mitad[0][1] + mitad[1][0]) / 2, s = Math.min(92 / Math.max(corte, w - corte), 150 / h) * ja;
-      for (const [l, x0, x1] of [[-1, 0, corte], [1, corte, w]]) x.drawImage(zapatos.r.img, x0, 0, x1 - x0, h, CX + l * (tobillo + 4) - ((x1 - x0) * s) / 2, 1016 + jy - h * s, (x1 - x0) * s, h * s);
+      for (const [l, x0, x1] of [[-1, 0, corte], [1, corte, w]]) x.drawImage(zapatos.r.img, x0, 0, x1 - x0, h, CX + pies[l < 0 ? 0 : 1] + l * 4 - ((x1 - x0) * s) / 2, 1016 + jy - h * s, (x1 - x0) * s, h * s);
     } else { const s = Math.min((tobillo * 2 + 130) / w, 130 / h) * ja; x.drawImage(zapatos.r.img, CX - (w * s) / 2, 1016 + jy - h * s, w * s, h * s); }
   }
   const poner = (v: typeof arriba) => { if (!v.length) return; const c = lienzo(ANCHO, ALTO), t = c.getContext("2d")!; for (const q of v) t.drawImage(q.c, 0, 0); volumen(t, medio, fuerza); x.drawImage(c, 0, 0); };

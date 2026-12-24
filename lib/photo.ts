@@ -1,7 +1,7 @@
 import { nearestColor } from "./colors";
 import type { Recorte } from "./avatar";
 import { ampliar, detectar, LADO, limpiar } from "./detector";
-import { backgroundMask } from "./fondo";
+import { backgroundMask, cleanEdge, dropSpecks } from "./fondo";
 import { adivinarTipo, enderezarPantalon, girar } from "./tipo";
 import type { Category } from "./types";
 
@@ -59,11 +59,11 @@ async function silueta(c: HTMLCanvasElement, px: Uint8ClampedArray, w: number, h
       if (t === "Pantalones" || t === "Shorts") { category = t; turns = p.giro; }
     }
   }
-  if (!liso) return { mask: forma, category, turns };
+  if (!liso) { if (forma) cleanEdge(px, forma, w, h); return { mask: forma, category, turns }; }
   if (forma) {
     let ambos = 0, alguno = 0;
     for (let i = 0; i < forma.length; i++) { const a = forma[i] > 0.5, b = !liso[i]; if (a && b) ambos++; if (a || b) alguno++; }
-    if (ambos / alguno < 0.97) return { mask: forma, category, turns };
+    if (ambos / alguno < 0.97) { cleanEdge(px, forma, w, h); return { mask: forma, category, turns }; }
     return { mask: forma.map((v, i) => (v > 0 && !liso[i] ? 1 : 0)), category, turns }; // lo que está lejos de la prenda se descarta
   }
   return { mask: Float32Array.from(liso, (v) => 1 - v), category, turns };
@@ -151,10 +151,12 @@ async function cut(photo: Blob, trim = true): Promise<Recorte | null> {
     const at = (i: number, d: number) => z[i - d] || z[i + d] || z[i - d * w] || z[i + d * w];
     const raw = new Float32Array(w * h);
     for (let i = 0; i < z.length; i++) if (!z[i]) raw[i] = at(i, 1) ? 0 : 1;
+    cleanEdge(px, raw, w, h);
     // Promedio de 3 × 3 para que el borde no salga dentado.
     for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; mask[i] = (raw[i - w - 1] + raw[i - w] + raw[i - w + 1] + raw[i - 1] + raw[i] + raw[i + 1] + raw[i + w - 1] + raw[i + w] + raw[i + w + 1]) / 9; }
   } else mask = (await silueta(c, px, w, h)).mask;
   if (!mask) return null;
+  dropSpecks(mask, w);
   let x0 = w, x1 = -1, y0 = h, y1 = -1;
   for (let i = 0; i < mask.length; i++) { px[i * 4 + 3] = Math.round(mask[i] * 255); if (mask[i] > 0.5) { const a = i % w, b = (i / w) | 0; x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); } }
   if (x1 < x0) return null;

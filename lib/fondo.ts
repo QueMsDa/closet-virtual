@@ -26,3 +26,54 @@ export function backgroundMask(px: Uint8ClampedArray, w: number, h: number): Uin
   const share = n / mask.length;
   return share < 0.08 || share > 0.94 ? null : mask;
 }
+
+/**
+ * Quita del borde los restos del fondo (una alfombra morada, por ejemplo): avanza desde afuera mientras el color no
+ * sea propio de la prenda. Si el fondo original aún está en `px`, compara con él; si no, solo retira colores vivos
+ * que la prenda no tiene por dentro. Cambia `mask`.
+ */
+export function cleanEdge(px: Uint8ClampedArray, mask: Float32Array, w: number, h: number) {
+  const bin = (i: number) => ((px[i * 4] >> 5) << 6) | ((px[i * 4 + 1] >> 5) << 3) | (px[i * 4 + 2] >> 5);
+  const deep = Math.max(6, Math.round(Math.max(w, h) * 0.02)), inside = new Float32Array(512), outside = new Float32Array(512);
+  let a = 0, b = 0, tr = 0, tb = 0; // tono medio de la prenda
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (mask[i] > 0.9) { if (x >= deep && y >= deep && x < w - deep && y < h - deep && mask[i - deep] > 0.9 && mask[i + deep] > 0.9 && mask[i - deep * w] > 0.9 && mask[i + deep * w] > 0.9) { inside[bin(i)]++; a++; tr += px[i * 4] - px[i * 4 + 1]; tb += px[i * 4 + 2] - px[i * 4 + 1]; } }
+    else if (mask[i] < 0.1 && Math.min(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]) < 245) { outside[bin(i)]++; b++; }
+  }
+  if (a < 200) return;
+  const known = b > w * h * 0.05;
+  const foreign = (i: number, step: number) => {
+    const k = bin(i), f = inside[k] / a;
+    if (known) return outside[k] / b > f * 4 + 0.002;
+    const r = px[i * 4], g = px[i * 4 + 1], c = px[i * 4 + 2];
+    // Un cuello o puño más claro, pero del mismo tono, es de la prenda.
+    if ((r - g) * tr + (c - g) * tb > 0.7 * Math.hypot(r - g, c - g) * Math.hypot(tr, tb) && Math.hypot(tr, tb) > a * 8) return false;
+    // En los primeros puntos, también el halo claro que deja la mezcla con el blanco.
+    return f < 0.003 && (Math.max(r, g, c) - Math.min(r, g, c) > 26 || (step < 4 && Math.min(r, g, c) > 165));
+  };
+  let edge: number[] = [];
+  const open = (i: number) => mask[i - 1] < 0.1 || mask[i + 1] < 0.1 || mask[i - w] < 0.1 || mask[i + w] < 0.1;
+  for (let i = w; i < mask.length - w; i++) if (mask[i] >= 0.1 && open(i)) edge.push(i);
+  for (let step = 0; step < deep * 1.5 && edge.length; step++) {
+    const gone = edge.filter((i) => mask[i] >= 0.1 && foreign(i, step)), next: number[] = [];
+    for (const i of gone) mask[i] = 0;
+    for (const i of gone) for (const j of [i - 1, i + 1, i - w, i + w]) if (j >= w && j < mask.length - w && mask[j] >= 0.1) next.push(j);
+    edge = [...new Set(next)];
+  }
+}
+
+/** Borra motas sueltas alrededor de la prenda: deja solo las piezas grandes (un par de zapatos son dos). */
+export function dropSpecks(mask: Float32Array, w: number) {
+  const zone = new Int32Array(mask.length), size = [0];
+  for (let s = 0; s < mask.length; s++) {
+    if (zone[s] || mask[s] < 0.1) continue;
+    const k = size.length, stack = [s]; zone[s] = k; size.push(0);
+    while (stack.length) {
+      const i = stack.pop()!, x = i % w; size[k]++;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < mask.length && !zone[j] && mask[j] >= 0.1) { zone[j] = k; stack.push(j); }
+    }
+  }
+  const min = size.reduce((a, b) => Math.max(a, b), 0) * 0.08;
+  for (let i = 0; i < mask.length; i++) if (size[zone[i]] < min) mask[i] = 0;
+}
