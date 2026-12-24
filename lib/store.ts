@@ -69,9 +69,36 @@ export async function remove(s: S, id: string) {
 // --- Para lib/nube.ts ---
 export const meta = <T>(k: string) => read<T | undefined>("meta", (o) => o.get(k));
 export const setMeta = (v: Record<string, unknown>) => run(["meta"], "readwrite", (t) => { for (const [k, x] of Object.entries(v)) t.objectStore("meta").put(x, k); });
-/** El avatar (con la cara) no entra a la cola de la nube ni a la copia: queda en este equipo. */
-export const leerAvatar = () => meta<Avatar>("avatar");
-export const guardarAvatar = (a: Avatar) => setMeta({ avatar: a });
+/** El avatar (medidas y cara) queda en este equipo y, si está conectado, en la nube privada. No va en la copia. */
+export type AvatarGuardado = Avatar & { en?: number };
+export const leerAvatar = () => meta<AvatarGuardado>("avatar");
+/** Versión del avatar. Los guardados antes de la nube no tienen hora: entre ellos gana el que ya tiene cara. */
+export const versionAvatar = (a?: AvatarGuardado) => (a ? a.en ?? (a.cara ? 2 : 1) : 0);
+const oyentesAvatar = new Set<(a: AvatarGuardado) => void>();
+/** Avisa cuando llega un avatar desde otro equipo. */
+export const oirAvatar = (f: (a: AvatarGuardado) => void) => { oyentesAvatar.add(f); return () => { oyentesAvatar.delete(f); }; };
+let esperaAvatar: ReturnType<typeof setTimeout> | undefined;
+export async function guardarAvatar(a: Avatar) {
+  await run(["meta"], "readwrite", (t) => {
+    const m = t.objectStore("meta"), g = m.get("avatar");
+    g.onsuccess = () => { const v = g.result as AvatarGuardado | undefined; m.put({ ...a, cara: a.cara ?? v?.cara ?? null, en: Math.max(Date.now(), versionAvatar(v) + 1) }, "avatar"); };
+  });
+  // Las barras de altura y peso cambian muchas veces seguidas: se sube una sola vez, al final.
+  clearTimeout(esperaAvatar); esperaAvatar = setTimeout(() => avisar(), 1500);
+}
+/** Aplica el avatar de la nube. Si aquí se editó mientras tanto, se conserva lo de aquí y solo se completa la cara. */
+export async function recibirAvatar(n: Avatar & { en: number }) {
+  let queda = n as AvatarGuardado;
+  await run(["meta"], "readwrite", (t) => {
+    const m = t.objectStore("meta"), g = m.get("avatar");
+    g.onsuccess = () => {
+      const v = g.result as AvatarGuardado | undefined;
+      queda = v && versionAvatar(v) > n.en ? { ...v, cara: v.cara ?? n.cara } : { ...n, cara: n.cara ?? v?.cara ?? null };
+      m.put(queda, "avatar"); m.put(n.en, "avatarSubido");
+    };
+  });
+  oyentesAvatar.forEach((f) => f(queda));
+}
 export const leerAjustes = () => meta<Record<string, Ajuste>>("ajustes");
 export const guardarAjustes = (a: Record<string, Ajuste>) => setMeta({ ajustes: a });
 /** Foto de antes de quitarle el fondo. Queda solo en este equipo, para poder volver a ella. */

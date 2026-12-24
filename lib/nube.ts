@@ -1,4 +1,4 @@
-import { alCambiar, encolarTodo, meta, pendientes, recibir, setMeta, subidos, toBlob, toUrl, uno, type Entrante, type Pendiente, type S } from "./store";
+import { alCambiar, encolarTodo, leerAvatar, meta, pendientes, recibir, recibirAvatar, setMeta, subidos, toBlob, toUrl, uno, versionAvatar, type Entrante, type Pendiente, type S } from "./store";
 import { nuevoId } from "./id";
 import type { Item, Outfit } from "./types";
 
@@ -49,7 +49,7 @@ export async function conectar(clave: string, nueva: boolean) {
   const { token } = await pedir("cuenta", { accion: nueva ? "crear" : "entrar", clave });
   await activa; // que una sincronización anterior no se cruce con el equipo nuevo
   // Equipo nuevo y cursor en cero: baja todo lo que haya en la nube y sube todo lo de aquí.
-  await setMeta({ token, equipo: nuevoId(), desde: 0 });
+  await setMeta({ token, equipo: nuevoId(), desde: 0, avatarSubido: 0 });
   await encolarTodo();
   await activa;
   saltar.clear();
@@ -73,6 +73,14 @@ async function empacar(p: Pendiente) {
   return { tipo: p.tipo, id: p.id, en: p.en, borrado: false, datos, foto: photo ? await toUrl(/^image\/(jpeg|png|webp)$/.test(photo.type) ? photo : new Blob([photo], { type: "image/jpeg" })) : null };
 }
 
+/** Lo que este equipo sabe del avatar; medidas y cara van solo si cambiaron desde la última vez. */
+async function empacarAvatar() {
+  const a = await leerAvatar(), en = versionAvatar(a), base = { en, cara: !!a?.cara };
+  if (!a || en === (await meta<number>("avatarSubido"))) return base;
+  const { alto, peso, panza, piel, dentro, cara } = a;
+  return { ...base, datos: { alto, peso, panza, piel, dentro: !!dentro }, foto: cara ? await toUrl(/^image\/(jpeg|png|webp)$/.test(cara.type) ? cara : new Blob([cara], { type: "image/png" })) : null };
+}
+
 /** Prendas que no se pueden subir (foto ilegible): se apartan para que no frenen a las demás. */
 const saltar = new Set<string>();
 const LOTE = 700_000;
@@ -91,14 +99,17 @@ async function vuelta(token: string) {
     }
     const desde = (await meta<number>("desde")) ?? 0;
     if (lote.length) { poner("guardando"); contar(cola.length > lote.length ? `Faltan ${cola.length}` : ""); }
+    const avatar = await empacarAvatar();
     let r;
-    try { r = await pedir("sync", { equipo: await meta<string>("equipo"), desde, cambios }, token); } catch (e) {
+    try { r = await pedir("sync", { equipo: await meta<string>("equipo"), desde, cambios, avatar }, token); } catch (e) {
       // Si el servidor rechaza un grupo, se prueba de a una para apartar solo la que falla.
       if (!(e instanceof ErrorNube) || e.codigo !== "datos_invalidos" || !lote.length) throw e;
       if (lote.length === 1) saltar.add(lote[0].clave); else suelto = true;
       continue;
     }
     await subidos(lote);
+    if (r.avatar) await recibirAvatar({ ...r.avatar.datos, cara: r.avatar.foto ? await toBlob(r.avatar.foto) : null, en: r.avatar.en });
+    else if (r.avatar === null && "datos" in avatar) await setMeta({ avatarSubido: avatar.en });
     const llegan: Entrante[] = [];
     for (const c of r.cambios as { tipo: S; id: string; en: number; borrado: boolean; datos: object; foto: string | null; seq: number }[])
       llegan.push({ tipo: c.tipo, id: c.id, en: c.en, borrado: c.borrado, valor: c.borrado ? null : ({ ...c.datos, ...(c.foto && { photo: await toBlob(c.foto) }) } as Item | Outfit) });

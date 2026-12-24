@@ -3,7 +3,7 @@ import { Camera, ChevronLeft, ChevronRight, CloudSun, Download, RotateCw, Save, 
 import { useEffect, useRef, useState } from "react";
 import { AVATAR, dibujar, LUGARES, PANZA, SIN_AJUSTE, ubicarCabeza, type Ajuste, type Avatar, type Capa, type Recorte } from "@/lib/avatar";
 import { cutout, portrait, processPhoto } from "@/lib/photo";
-import { guardarAjustes, guardarAvatar, leerAjustes, leerAvatar } from "@/lib/store";
+import { guardarAjustes, guardarAvatar, leerAjustes, leerAvatar, oirAvatar } from "@/lib/store";
 import { suggest } from "@/lib/suggest";
 import type { Item } from "@/lib/types";
 import { savedDay } from "@/lib/weather";
@@ -46,6 +46,7 @@ export default function AvatarView({ items, closet, avoid, onClose, onSave }: Pr
   const skipped = items.filter((i) => !LUGARES.some((l) => l.tipos.includes(i.category))).map((i) => i.name);
   const current = worn[slot] ?? visible[0] ?? null, fit = (current && fits[current.id]) || SIN_AJUSTE;
 
+  useEffect(() => oirAvatar((a) => setAvatar({ ...AVATAR, ...a })), []);
   useEffect(() => {
     (async () => {
       let a = { ...AVATAR, ...(await leerAvatar().catch(() => null)) };
@@ -147,7 +148,7 @@ export default function AvatarView({ items, closet, avoid, onClose, onSave }: Pr
           {panel === "avatar" && avatar && (
             <div className="mt-4 space-y-4">
               <label className="btn w-full cursor-pointer focus-within:outline-2"><Camera size={16} />{busy ? "Buscando tu cara…" : avatar.cara ? "Cambiar mi cara" : "Poner mi cara"}<input type="file" accept="image/*,.heic,.heif" className="sr-only" disabled={busy} onChange={(e) => { choose(e.target.files?.[0]); e.target.value = ""; }} /></label>
-              <p className="text-xs text-suave">Elige una foto de frente. Tu cara y tus medidas quedan solo en este equipo.</p>
+              <p className="text-xs text-suave">Elige una foto de frente. Tu cara y tus medidas se guardan en este equipo y, si lo conectaste, en tu nube privada con clave.</p>
               <Range label={`Altura: ${(avatar.alto / 100).toFixed(2)} m`} min={140} max={210} value={avatar.alto} onChange={(v) => change({ alto: v })} />
               <Range label={`Peso: ${avatar.peso} kg`} min={40} max={150} value={avatar.peso} onChange={(v) => change({ peso: v })} />
               <fieldset><legend className="mb-1.5 text-sm font-medium">Panza</legend><div className="flex flex-wrap gap-2">{PANZA.map((t, n) => <button key={t} type="button" className="chip" aria-pressed={avatar.panza === n} onClick={() => change({ panza: n })}>{t}</button>)}</div></fieldset>

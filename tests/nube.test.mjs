@@ -52,6 +52,20 @@ test("nube", { skip: !lite && "falta pglite" }, async (t) => {
     assert.equal((await cambiar("clave-larga-1", a, { cerrar: true })).s, 200);
     assert.equal((await pedir(sync, vacio, n)).s, 401); assert.equal((await pedir(sync, vacio, a)).s, 200);
   });
+  await t.test("avatar: solo con sesión, gana lo último, la cara no se pierde y las versiones viejas no lo reciben", async () => {
+    const datos = { alto: 170, peso: 80, panza: 2, piel: "#aa7755", dentro: false }, cara = "data:image/png;base64,CARA";
+    const ir = async (equipo, avatar, token = a) => { const r = await pedir(sync, { equipo, desde: 0, cambios: [], avatar }, token); return r.s === 200 ? r.d.avatar : r.s; };
+    assert.equal(await ir("A", { en: 0, cara: false }), null);
+    assert.equal(await ir("A", { en: 2, cara: true, datos, foto: cara }), null);
+    for (const k of [null, "falso"]) assert.equal(await ir("Z", { en: 0, cara: false }, k), 401);
+    assert.deepEqual(await ir("B", { en: 0, cara: false }), { datos, foto: cara, en: 2 });
+    assert.deepEqual(await ir("B", { en: 1, cara: false, datos: { ...datos, peso: 60 }, foto: null }), { datos, foto: cara, en: 2 });
+    assert.deepEqual(await ir("B", { en: 9, cara: false, datos: { ...datos, peso: 78 }, foto: null }), { datos: { ...datos, peso: 78 }, foto: cara, en: 9 });
+    assert.equal((await ir("A", { en: 2, cara: true })).datos.peso, 78);
+    assert.equal(await ir("A", { en: 9, cara: true }), null);
+    const viejo = (await pedir(sync, { equipo: "V", desde: 0, cambios: [] }, a)).d; assert.ok(!("avatar" in viejo)); assert.ok(viejo.cambios.every((x) => x.tipo !== "perfil"));
+    for (const x of [null, { en: 1 }, { en: 99, cara: true, datos: { ...datos, piel: "red" } }, { en: 99, cara: true, datos: { ...datos, otro: 1 } }, { en: 99, cara: true, datos, foto: "javascript:1" }]) assert.equal(await ir("A", x), 400);
+  });
   await t.test("rechaza datos inválidos y otros sitios", async () => {
     for (const x of ["no json", "null", { equipo: "A", desde: 0, cambios: [c("x", 1, { tipo: "closet_cuenta" })] }, { equipo: "A", desde: 0, cambios: [c("x", 1, { foto: "javascript:1" })] }]) assert.equal((await pedir(sync, x, a)).s, 400);
     assert.equal((await pedir(cuenta, { accion: "estado" }, null, "https://otro.com")).h.get("access-control-allow-origin"), null);
