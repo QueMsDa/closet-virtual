@@ -20,6 +20,7 @@ const MENSAJES: Record<string, string> = {
   clave_incorrecta: "Esa clave no es correcta.",
   ya_existe: "Ya existe una clave para este closet. Entra con ella.",
   espera: "Demasiados intentos. Espera 10 minutos.",
+  sin_sesion: "Este equipo ya no está conectado. Entra otra vez con tu clave.",
   sin_cuenta: "Todavía no hay una clave creada.",
   red: "No se pudo llegar a la nube. Revisa tu conexión.",
   lenta: "La conexión está muy lenta. Prueba con wifi.",
@@ -54,6 +55,13 @@ export async function conectar(clave: string, nueva: boolean) {
   saltar.clear();
   await sincronizar();
   return estado === "guardado";
+}
+
+/** Cambia la clave desde este equipo, que ya está conectado. `cerrar` saca a los demás equipos. */
+export async function cambiarClave(clave: string, cerrar: boolean) {
+  const token = await meta<string>("token");
+  if (!token) throw new ErrorNube("sin_sesion");
+  await pedir("cuenta", { accion: "cambiar", clave, cerrar }, token);
 }
 
 let alRecibir = () => {};
@@ -121,7 +129,11 @@ export function sincronizar(): Promise<void> {
       contar(c === "sin_sesion" ? "" : e instanceof ErrorNube ? (MENSAJES[c] ? e.message : `${e.message} (${c})`) : `Error en este equipo: ${e instanceof Error ? e.message : e}`);
       if (c === "sin_sesion") { await setMeta({ token: "" }); poner("desconectado"); }
       else poner(c === "red" || c === "lenta" ? "sin_internet" : c === "llena" ? "llena" : "falla");
-    } finally { activa = null; }
+    } finally {
+      activa = null;
+      // Si volvió internet o hubo un cambio justo mientras fallaba, no espera los 30 s.
+      if (otra) { otra = false; setTimeout(sincronizar, 1000); }
+    }
   })();
   return activa;
 }

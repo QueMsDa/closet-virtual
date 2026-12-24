@@ -40,6 +40,18 @@ test("nube", { skip: !lite && "falta pglite" }, async (t) => {
     LIMITE.filas = 1; assert.equal((await pedir(sync, { equipo: "A", desde: 0, cambios: [c("g1", 50, { borrado: true, datos: {}, foto: undefined })] }, a)).s, 200);
     LIMITE.filas = antes;
   });
+  await t.test("cambiar la clave: solo desde un equipo conectado", async () => {
+    const cambiar = (clave, token, x = {}) => pedir(cuenta, { accion: "cambiar", clave, ...x }, token);
+    for (const k of [undefined, "falso"]) assert.equal((await cambiar("clave-nueva-3", k)).s, 401);
+    assert.equal((await cambiar("corta", a)).s, 400);
+    assert.equal((await cambiar("clave-nueva-3", a)).s, 200);
+    assert.equal((await pedir(cuenta, { accion: "entrar", clave: "clave-larga-1" })).s, 401);
+    const vacio = { equipo: "Q", desde: 0, cambios: [] };
+    assert.equal((await pedir(sync, vacio, b)).s, 200);
+    const n = (await pedir(cuenta, { accion: "entrar", clave: "clave-nueva-3" })).d.token; assert.ok(n);
+    assert.equal((await cambiar("clave-larga-1", a, { cerrar: true })).s, 200);
+    assert.equal((await pedir(sync, vacio, n)).s, 401); assert.equal((await pedir(sync, vacio, a)).s, 200);
+  });
   await t.test("rechaza datos inválidos y otros sitios", async () => {
     for (const x of ["no json", "null", { equipo: "A", desde: 0, cambios: [c("x", 1, { tipo: "closet_cuenta" })] }, { equipo: "A", desde: 0, cambios: [c("x", 1, { foto: "javascript:1" })] }]) assert.equal((await pedir(sync, x, a)).s, 400);
     assert.equal((await pedir(cuenta, { accion: "estado" }, null, "https://otro.com")).h.get("access-control-allow-origin"), null);

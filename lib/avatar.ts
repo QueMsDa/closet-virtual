@@ -1,0 +1,193 @@
+import type { Category } from "./types";
+
+/** Muñeco dibujado para ver la ropa puesta. Todo se guarda y se dibuja solo en este equipo. */
+export interface Avatar { alto: number; peso: number; panza: number; cara: Blob | null; piel: string }
+export const AVATAR: Avatar = { alto: 170, peso: 80, panza: 2, cara: null, piel: "#c98f6b" };
+export const PANZA = ["Sin panza", "Poca", "Media", "Mucha"];
+export const ANCHO = 700, ALTO = 1050;
+const CX = ANCHO / 2;
+
+export interface Recorte { img: HTMLCanvasElement; alfa: Uint8ClampedArray }
+export interface Capa { tipo: Category; r: Recorte }
+
+/** Medio ancho del cuerpo a cada altura del dibujo, según el índice de masa corporal y la panza. */
+export function silueta({ alto, peso, panza }: Pick<Avatar, "alto" | "peso" | "panza">) {
+  const k = Math.min(2.2, Math.max(-0.6, (peso / (alto / 100) ** 2 - 22) / 10));
+  const p: [number, number][] = [[178, 38], [205, 88 + k * 8], [232, 112 + k * 14], [285, 99 + k * 24], [340, 93 + k * 32 + panza * 3], [410, 89 + k * 38 + panza * 9], [465, 92 + k * 34 + panza * 6], [515, 98 + k * 26], [1000, 98 + k * 26]];
+  const medio = (y: number) => {
+    if (y <= p[0][0]) return p[0][1];
+    const i = p.findIndex(([v]) => v >= y);
+    if (i < 0) return p[p.length - 1][1];
+    const [a, va] = p[i - 1], [b, vb] = p[i], t = (y - a) / (b - a);
+    return va + (vb - va) * (t * t * (3 - 2 * t));
+  };
+  return { medio, k };
+}
+
+const lienzo = (w: number, h: number) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+const mediana = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1] ?? 0;
+
+/** Tramos llenos de una fila: [inicio, fin]. */
+function tramos({ img, alfa }: Recorte, fila: number) {
+  const w = img.width, y = Math.min(img.height - 1, Math.max(0, Math.round(fila))), t: [number, number][] = [];
+  let a = -1;
+  for (let x = 0; x <= w; x++) { const on = x < w && alfa[y * w + x] > 127; if (on && a < 0) a = x; else if (!on && a >= 0) { if (x - a > w * 0.03) t.push([a, x]); a = -1; } }
+  return t;
+}
+/** Ancho y centro de la pieza central entre dos alturas (0 a 1), sin contar las mangas. */
+function centro(r: Recorte, a: number, b: number) {
+  const w = r.img.width, anchos: number[] = [], ejes: number[] = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = tramos(r, (a + ((b - a) * i) / 12) * r.img.height);
+    const m = t.find(([x0, x1]) => x0 <= w / 2 && x1 >= w / 2) ?? t.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0];
+    if (m) { anchos.push(m[1] - m[0]); ejes.push((m[0] + m[1]) / 2); }
+  }
+  return { ancho: mediana(anchos) || w, eje: mediana(ejes) || w / 2 };
+}
+/** Dibuja la prenda fila por fila para que siga el ancho del cuerpo. */
+function ajustar(r: Recorte, y0: number, y1: number, eje: number, escala: (y: number) => number) {
+  const c = lienzo(ANCHO, ALTO), x = c.getContext("2d", { willReadFrequently: true })!, { width: w, height: h } = r.img;
+  for (let y = Math.round(y0); y < y1; y++) {
+    const s = escala(y), v = ((y - y0) / (y1 - y0)) * h;
+    x.drawImage(r.img, 0, Math.min(h - 1, v), w, Math.min(h / (y1 - y0) + 0.5, h - Math.min(h - 1, v)), CX - eje * s, y, w * s, 1.4);
+  }
+  return c;
+}
+
+type Punto = [number, number];
+/** Dónde termina la manga a cada lado; null si no tiene. */
+function puño(c: HTMLCanvasElement, lado: 1 | -1, hombro: Punto, borde: (y: number) => number): { p: Punto; largo: number } | null {
+  const px = c.getContext("2d")!.getImageData(0, 0, ANCHO, ALTO).data, v: [number, number, number][] = [];
+  let max = 0;
+  for (let y = 180; y < 760; y += 3) for (let x = lado > 0 ? CX : 0; x < (lado > 0 ? ANCHO : CX); x += 3) {
+    if (px[(y * ANCHO + x) * 4 + 3] < 128 || Math.abs(x - CX) < borde(y) + 8) continue;
+    const d = Math.hypot(x - hombro[0], y - hombro[1]); max = Math.max(max, d); v.push([x, y, d]);
+  }
+  if (max < 45 || v.length < 12) return null;
+  const f = v.filter(([, , d]) => d > max * 0.88), n = f.length;
+  return { p: [f.reduce((s, q) => s + q[0], 0) / n, f.reduce((s, q) => s + q[1], 0) / n], largo: max };
+}
+
+function miembro(x: CanvasRenderingContext2D, a: Punto, b: Punto, ra: number, rb: number) {
+  const d = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  x.beginPath(); x.arc(a[0], a[1], ra, d + Math.PI / 2, d - Math.PI / 2); x.arc(b[0], b[1], rb, d - Math.PI / 2, d + Math.PI / 2); x.closePath(); x.fill();
+}
+function tronco(x: CanvasRenderingContext2D, medio: (y: number) => number, y0: number, y1: number, extra = 0) {
+  x.beginPath();
+  for (let y = y0; y <= y1; y += 4) x.lineTo(CX + medio(y) + extra, y);
+  for (let y = y1; y >= y0; y -= 4) x.lineTo(CX - medio(y) - extra, y);
+  x.closePath(); x.fill();
+}
+/** Luz y sombra de la panza sobre lo que ya está dibujado en la capa. */
+function volumen(x: CanvasRenderingContext2D, medio: (y: number) => number, fuerza: number) {
+  x.save(); x.globalCompositeOperation = "source-atop";
+  const r = medio(410) * 1.12, luz = x.createRadialGradient(CX - r * 0.2, 385, 0, CX, 400, r);
+  luz.addColorStop(0, `rgba(255,255,255,${0.17 * fuerza})`); luz.addColorStop(0.5, "rgba(255,255,255,0)"); luz.addColorStop(0.51, "rgba(0,0,0,0)"); luz.addColorStop(0.85, `rgba(0,0,0,${0.16 * fuerza})`); luz.addColorStop(1, "rgba(0,0,0,0)");
+  x.fillStyle = luz; x.fillRect(CX - r, 400 - r, r * 2, r * 2);
+  x.filter = "blur(9px)"; x.strokeStyle = `rgba(0,0,0,${0.3 * fuerza})`; x.lineWidth = 13;
+  x.beginPath(); x.ellipse(CX, 405, r * 0.72, 82, 0, Math.PI * 0.15, Math.PI * 0.85); x.stroke();
+  x.restore();
+}
+
+const ARRIBA: Partial<Record<Category, { holgura: number; min: number; max: number }>> = {
+  Remeras: { holgura: 1.1, min: 330, max: 400 }, Camisas: { holgura: 1.13, min: 350, max: 420 }, Buzos: { holgura: 1.2, min: 340, max: 410 }, Abrigos: { holgura: 1.27, min: 350, max: 560 }, Vestidos: { holgura: 1.1, min: 480, max: 700 },
+};
+const ORDEN: Category[] = ["Zapatos", "Shorts", "Pantalones", "Vestidos", "Remeras", "Camisas", "Buzos", "Abrigos"];
+export const sePrueba = (c: Category) => ORDEN.includes(c);
+
+export function dibujar(destino: HTMLCanvasElement, a: Avatar, cara: CanvasImageSource | null, capas: Capa[]) {
+  destino.width = ANCHO; destino.height = ALTO;
+  const x = destino.getContext("2d")!, { medio, k } = silueta(a), fuerza = Math.min(1, 0.15 + a.panza * 0.25 + Math.max(0, k) * 0.2);
+  const orden = capas.filter((c) => sePrueba(c.tipo)).sort((p, q) => ORDEN.indexOf(p.tipo) - ORDEN.indexOf(q.tipo));
+  const tops = orden.filter((c) => ARRIBA[c.tipo]), bajo = orden.find((c) => c.tipo === "Pantalones" || c.tipo === "Shorts"), zapatos = orden.find((c) => c.tipo === "Zapatos");
+
+  // Ropa de arriba, ya con la forma del cuerpo.
+  const arriba = tops.map(({ tipo, r }, n) => {
+    const o = ARRIBA[tipo]!, m = centro(r, 0.6, 0.85), cuerpo = (y: number) => (y > 410 ? Math.max(medio(410) * 0.97, medio(Math.min(515, y))) : medio(Math.max(290, y))) * o.holgura, ancho = (y: number) => (2 * cuerpo(y)) / m.ancho;
+    const alto = Math.min(o.max, Math.max(o.min, r.img.height * ancho(400))), c = ajustar(r, 178, 178 + alto, m.eje, ancho);
+    if (n < tops.length - 1) { // lo de abajo no asoma por las mangas de lo de encima
+      const t = c.getContext("2d")!; t.globalCompositeOperation = "destination-in"; tronco(t, medio, 160, 178 + alto + 6, 6);
+    }
+    return { c, borde: cuerpo };
+  });
+
+  // Pantalón: las piernas del muñeco siguen a las de la prenda.
+  const cadera = medio(515);
+  let tobillo = cadera * 0.56, abajo: HTMLCanvasElement | null = null;
+  if (bajo) {
+    const m = centro(bajo.r, 0.12, 0.24), largo = bajo.tipo === "Pantalones", y1 = largo ? 968 : 705;
+    const s = (2 * cadera * 1.06) / m.ancho;
+    abajo = ajustar(bajo.r, 446, y1, m.eje, (y) => (y < 515 ? (2 * Math.max(medio(y), cadera) * 1.06) / m.ancho : s));
+    const t = tramos(bajo.r, bajo.r.img.height * 0.93);
+    const paso = t.length >= 2 ? ((t[t.length - 1][0] + t[t.length - 1][1] - t[0][0] - t[0][1]) / 4) * s : t.length ? ((t[0][1] - t[0][0]) / 4) * s : tobillo;
+    tobillo = Math.min(cadera * 1.15, Math.max(24, largo ? paso : cadera * 0.5 + (paso - cadera * 0.5) * 1.5));
+  }
+
+  // Brazos: apuntan hacia donde va la manga más larga.
+  const brazos = ([-1, 1] as const).map((lado) => {
+    const h: Punto = [CX + lado * (medio(232) - 22), 226];
+    const p = arriba.map((q) => puño(q.c, lado, h, q.borde)).filter((q) => !!q).sort((q, r) => r.largo - q.largo)[0];
+    const largo = Math.max(292, p?.largo ?? 0), ang = p ? Math.max(0.16, Math.atan2(Math.abs(p.p[0] - h[0]), p.p[1] - h[1])) : 0.3 + Math.max(0, k) * 0.12;
+    const ir = (d: Punto, a: number, l: number): Punto => [d[0] + lado * Math.sin(a) * l, d[1] + Math.cos(a) * l];
+    if (p && p.largo > 250) return { h, c: [(h[0] + p.p[0]) / 2, (h[1] + p.p[1]) / 2] as Punto, m: p.p, tapado: true };
+    // Manga corta muy abierta: el brazo sale por la manga y el antebrazo cae.
+    const c = ir(h, ang, p ? p.largo * 0.86 : largo * 0.46);
+    return { h, c, m: ir(c, Math.min(ang, 0.22), p ? Math.max(130, 292 - p.largo * 0.86) : largo * 0.5), tapado: !!p };
+  });
+
+  x.clearRect(0, 0, ANCHO, ALTO);
+  x.fillStyle = "rgba(0,0,0,.13)"; x.beginPath(); x.ellipse(CX, 1012, 190, 17, 0, 0, 7); x.fill();
+  x.fillStyle = a.piel;
+  for (const l of [-1, 1]) {
+    miembro(x, [CX + l * cadera * 0.5, 545], [CX + l * (cadera * 0.5 + tobillo) / 2, 745], cadera * 0.47, 33 + k * 8);
+    miembro(x, [CX + l * (cadera * 0.5 + tobillo) / 2, 745], [CX + l * tobillo, 965], 33 + k * 8, 19 + k * 3);
+    if (!zapatos) { x.beginPath(); x.ellipse(CX + l * (tobillo + 7), 990, 29, 19, 0, 0, 7); x.fill(); }
+  }
+  for (const { h, c, m, tapado } of brazos) { if (!tapado) miembro(x, h, c, 29 + k * 6, 23 + k * 5); miembro(x, c, m, 23 + k * 5, 15 + k * 2); }
+  x.fillRect(CX - 33, 135, 66, 62);
+  tronco(x, medio, 178, 540);
+
+  // Ropa base gris, para lo que no se haya elegido.
+  if (!bajo) { x.fillStyle = "#6d7278"; for (const l of [-1, 1]) miembro(x, [CX + l * cadera * 0.5, 540], [CX + l * (cadera * 0.5 + tobillo) / 2, 690], cadera * 0.51, 46 + k * 9); tronco(x, medio, 455, 560, 2); }
+  if (!tops.length) {
+    const c = lienzo(ANCHO, ALTO), t = c.getContext("2d")!; t.fillStyle = "#b9bdc1"; tronco(t, medio, 196, 505, 3);
+    for (const { h, c: m } of brazos) { const q = 0.72; miembro(t, h, [h[0] + (m[0] - h[0]) * q, h[1] + (m[1] - h[1]) * q], 33 + k * 6, 31 + k * 6); }
+    t.globalCompositeOperation = "destination-out"; t.beginPath(); t.ellipse(CX, 190, 37, 24, 0, 0, 7); t.fill(); t.globalCompositeOperation = "source-over";
+    volumen(t, medio, fuerza); x.drawImage(c, 0, 0);
+  }
+
+  if (zapatos) {
+    const { width: w, height: h } = zapatos.r.img, mitad = tramos(zapatos.r, h * 0.5), par = mitad.length === 2 && tramos(zapatos.r, h * 0.8).length === 2;
+    if (par) { // cada zapato en su pie
+      const corte = (mitad[0][1] + mitad[1][0]) / 2, s = Math.min(92 / Math.max(corte, w - corte), 150 / h);
+      for (const [l, x0, x1] of [[-1, 0, corte], [1, corte, w]]) x.drawImage(zapatos.r.img, x0, 0, x1 - x0, h, CX + l * (tobillo + 4) - ((x1 - x0) * s) / 2, 1016 - h * s, (x1 - x0) * s, h * s);
+    } else { const s = Math.min((tobillo * 2 + 130) / w, 130 / h); x.drawImage(zapatos.r.img, CX - (w * s) / 2, 1016 - h * s, w * s, h * s); }
+  }
+  if (abajo) x.drawImage(abajo, 0, 0);
+  if (arriba.length) { const c = lienzo(ANCHO, ALTO), t = c.getContext("2d")!; for (const q of arriba) t.drawImage(q.c, 0, 0); volumen(t, medio, fuerza); x.drawImage(c, 0, 0); }
+
+  x.fillStyle = a.piel;
+  for (const { c, m } of brazos) { const d = Math.atan2(m[1] - c[1], m[0] - c[0]); x.beginPath(); x.ellipse(m[0] + Math.cos(d) * 17, m[1] + Math.sin(d) * 17, 25, 17, d, 0, 7); x.fill(); }
+  if (cara) x.drawImage(cara, CX - 63, 4, 126, 168);
+  else {
+    x.beginPath(); x.ellipse(CX, 90, 54, 72, 0, 0, 7); x.fill();
+    x.fillStyle = "#2b211c"; x.beginPath(); x.ellipse(CX, 60, 58, 48, 0, Math.PI, 0); x.quadraticCurveTo(CX + 20, 38, CX - 58, 60); x.fill();
+    for (const l of [-1, 1]) { x.beginPath(); x.arc(CX + l * 20, 88, 4.5, 0, 7); x.fill(); }
+    x.strokeStyle = "#2b211c"; x.lineWidth = 3; x.lineCap = "round"; x.beginPath(); x.arc(CX, 108, 17, 0.35, Math.PI - 0.35); x.stroke();
+  }
+}
+
+/** Dónde está la cabeza en un retrato sin fondo: desde el pelo hasta donde se angosta el cuello. */
+export function ubicarCabeza(alfa: Uint8ClampedArray, w: number, h: number) {
+  const fila = (y: number) => { let a = -1, b = -1; for (let x = 0; x < w; x++) if (alfa[y * w + x] > 127) { if (a < 0) a = x; b = x; } return a < 0 ? null : [a, b]; };
+  let y0 = 0; while (y0 < h - 1 && !fila(y0)) y0++;
+  let max = 0, x = w / 2, fin = 0;
+  for (let y = y0; y < h; y++) {
+    const f = fila(y); if (!f) break;
+    const n = f[1] - f[0];
+    if (n > max) { if (max > w * 0.08 && fin) break; max = n; x = (f[0] + f[1]) / 2; } else if (n < max * 0.78 && !fin) fin = y;
+    if (y - y0 > max * 2.2 && max > w * 0.08) break;
+  }
+  const alto = Math.min(fin ? max * 1.42 : h * 0.45, h - y0);
+  return { x, y: y0 + alto / 2, alto: Math.max(alto, h * 0.08) };
+}

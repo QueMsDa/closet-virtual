@@ -1,5 +1,5 @@
 "use client";
-import { Check, CloudRain, Luggage, MapPin, RefreshCw, Save, Thermometer, ThumbsDown, WifiOff, X } from "lucide-react";
+import { Check, CloudRain, Luggage, MapPin, RefreshCw, Save, Thermometer, ThumbsDown, UserRound, WifiOff, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { planWeek, suggest } from "@/lib/suggest";
 import { OCCASIONS, type DayWeather, type Item, type Occasion } from "@/lib/types";
@@ -9,9 +9,9 @@ import Trip from "./Trip";
 
 const MANUAL: Record<string, DayWeather> = { Calor: { min: 17, max: 27, rain: 0 }, Templado: { min: 12, max: 20, rain: 10 }, Frío: { min: 3, max: 12, rain: 20 }, Lluvia: { min: 8, max: 16, rain: 90 } };
 
-interface Props { items: Item[]; pinned: string | null; avoid: ReadonlySet<string>; onReject: (base: string) => void; onForgive: () => void; onUnpin: () => void; onWear: (ids: string[]) => Promise<void>; onSave: (items: Item[]) => Promise<void> }
+interface Props { items: Item[]; pinned: string | null; avoid: ReadonlySet<string>; onReject: (base: string) => void; onForgive: () => void; onUnpin: () => void; onWear: (ids: string[]) => Promise<void>; onSave: (items: Item[]) => Promise<void>; onTry: (items: Item[]) => void }
 
-export default function Suggestions({ items, pinned, avoid, onReject, onForgive, onUnpin, onWear, onSave }: Props) {
+export default function Suggestions({ items, pinned, avoid, onReject, onForgive, onUnpin, onWear, onSave, onTry }: Props) {
   const [offset, setOffset] = useState(0);
   const [manual, setManual] = useState<string | null>(null);
   const [occasion, setOccasion] = useState<Occasion>("Casual");
@@ -113,8 +113,8 @@ export default function Suggestions({ items, pinned, avoid, onReject, onForgive,
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {showWeek ? forecast.map(({ n, d }, i) => {
           const s = plan[i], date = new Date(now + n * 86_400_000).toLocaleDateString("es-PE", { weekday: "long", day: "numeric" });
-          return s && <Card key={n + s.items.map((x) => x.id).join()} s={s} title={n === 0 ? "Hoy" : n === 1 ? "Mañana" : date} detail={`${d.max}° / ${d.min}° · ${d.rain} % de lluvia`} onWear={n === 0 ? onWear : undefined} onSave={onSave} onReject={onReject} />;
-        }) : page.map((s) => <Card key={s.items.map((i) => i.id).join()} s={s} onWear={onWear} onSave={onSave} onReject={onReject} />)}
+          return s && <Card key={n + s.items.map((x) => x.id).join()} s={s} title={n === 0 ? "Hoy" : n === 1 ? "Mañana" : date} detail={`${d.max}° / ${d.min}° · ${d.rain} % de lluvia`} onWear={n === 0 ? onWear : undefined} onTry={onTry} onSave={onSave} onReject={onReject} />;
+        }) : page.map((s) => <Card key={s.items.map((i) => i.id).join()} s={s} onWear={onWear} onTry={onTry} onSave={onSave} onReject={onReject} />)}
       </div>
       {!showWeek && list.length > 3 && <button className="btn2" onClick={() => setSkip((n) => (n + 3) % list.length)}><RefreshCw size={16} />Ver otras opciones</button>}
       {avoid.size > 0 && <p className="text-sm text-suave">{result && !list.length && !result.missing.length ? "Descartaste todas las combinaciones para este día. " : `${avoid.size} ${avoid.size === 1 ? "combinación descartada" : "combinaciones descartadas"}. `}<button className="underline underline-offset-4" onClick={onForgive}>Volver a mostrarlas</button></p>}
@@ -122,7 +122,7 @@ export default function Suggestions({ items, pinned, avoid, onReject, onForgive,
   );
 }
 
-function Card({ s, title, detail, onWear, onSave, onReject }: { s: { items: Item[]; reasons: string[]; base: string }; onReject: Props["onReject"]; title?: string; detail?: string; onWear?: Props["onWear"]; onSave: Props["onSave"] }) {
+function Card({ s, title, detail, onWear, onSave, onReject, onTry }: { onTry: Props["onTry"]; s: { items: Item[]; reasons: string[]; base: string }; onReject: Props["onReject"]; title?: string; detail?: string; onWear?: Props["onWear"]; onSave: Props["onSave"] }) {
   const [saved, setSaved] = useState(false);
   return (
     <article className="flex flex-col rounded-3xl border border-linea bg-carta p-4">
@@ -136,7 +136,8 @@ function Card({ s, title, detail, onWear, onSave, onReject }: { s: { items: Item
         ))}
       </div>
       <ul className="my-3 space-y-1 text-sm">{s.reasons.map((r) => <li key={r} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-marca" />{r}</li>)}</ul>
-      <div className="mt-auto flex flex-wrap gap-2">
+      <button className="btn2 mt-auto mb-2 w-full" onClick={() => onTry(s.items)}><UserRound size={16} />Ver en mí</button>
+      <div className="flex flex-wrap gap-2">
         {onWear && <button className="btn flex-1" onClick={() => onWear(s.items.map((i) => i.id))}>Me lo pongo</button>}
         <button className={`btn2 ${onWear ? "" : "flex-1"}`} disabled={saved} onClick={() => onSave(s.items).then(() => setSaved(true))}><Save size={16} />{saved ? "Guardado" : "Guardar"}</button>
         <button className="btn2 !px-3" aria-label="No me gusta" title="No me gusta: no volver a sugerir" onClick={() => onReject(s.base)}><ThumbsDown size={16} /></button>

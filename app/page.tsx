@@ -1,7 +1,8 @@
 "use client";
-import { ChartNoAxesColumn, CheckCheck, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Eraser, Pencil, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
+import { ChartNoAxesColumn, CheckCheck, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, KeyRound, Eraser, Pencil, Plus, Search, Send, Shirt, Trash2, Upload, UserRound, WashingMachine, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { nuevoId } from "@/lib/id";
+import AvatarView from "@/components/AvatarView";
 import BulkForm from "@/components/BulkForm";
 import Cloud from "@/components/Cloud";
 import ItemForm from "@/components/ItemForm";
@@ -52,6 +53,8 @@ export default function Home() {
   const nube = useSyncExternalStore(oirEstado, leerEstado, () => "iniciando" as Estado);
   const detail = useSyncExternalStore(oirEstado, leerDetalle, () => "");
   const [connecting, setConnecting] = useState(false);
+  const [trying, setTrying] = useState<Item[] | null>(null);
+  const [changing, setChanging] = useState(false);
   // El enlace /#nube abre directamente la pantalla de la clave.
   const [linked, setLinked] = useState(true);
   const wantsCloud = useSyncExternalStore(watchHash, () => location.hash === "#nube", () => false) && linked && nube === "desconectado";
@@ -204,7 +207,7 @@ export default function Home() {
       </nav>
 
       {items === null ? <p className="text-suave">Abriendo tu closet…</p> : tab === "sugerencias" ? (
-        <Suggestions items={items} pinned={pinned} avoid={avoid} onReject={reject} onForgive={() => storeAvoid(new Set())} onUnpin={() => setPinned(null)} onWear={wear} onSave={(x) => saveOutfit(x.map((i) => i.id))} />
+        <Suggestions items={items} pinned={pinned} avoid={avoid} onReject={reject} onForgive={() => storeAvoid(new Set())} onUnpin={() => setPinned(null)} onWear={wear} onTry={setTrying} onSave={(x) => saveOutfit(x.map((i) => i.id))} />
       ) : tab === "resumen" ? (
         <Summary items={items} onOpen={setEditing} onCombine={combine} />
       ) : tab === "outfits" ? (
@@ -218,7 +221,7 @@ export default function Home() {
                   <button aria-label={`Editar ${o.name}`} className="rounded-full p-2 text-suave hover:bg-lino" onClick={() => setBuilding(o)}><Pencil size={16} /></button>
                   <button aria-label={`Eliminar ${o.name}`} className="rounded-full p-2 text-suave hover:bg-lino hover:text-alerta" onClick={() => removeOutfit(o)}><Trash2 size={16} /></button></div>
                 <div className="grid grid-cols-3 gap-2">{o.itemIds.map((id) => byId.get(id)).filter((i) => !!i).map((i) => <Photo key={i.id} blob={i.photo} alt={i.name} className="aspect-square w-full rounded-xl" />)}</div>
-                <button className="btn2 mt-3 w-full" onClick={() => wear(o.itemIds)}>Me lo pongo</button>
+                <div className="mt-3 flex gap-2"><button className="btn2 flex-1" onClick={() => setTrying(o.itemIds.flatMap((id) => byId.get(id) ?? []))}><UserRound size={16} />Ver en mí</button><button className="btn2 flex-1" onClick={() => wear(o.itemIds)}>Me lo pongo</button></div>
               </article>
             ))}
           </div>
@@ -268,6 +271,7 @@ export default function Home() {
           <div className="rounded-3xl border border-linea bg-carta p-3 shadow-lg">
             <div className="mb-2 flex items-center gap-4 px-1 text-sm"><p className="mr-auto">{picked.size ? `${picked.size} ${picked.size === 1 ? "elegida" : "elegidas"}` : "Toca las prendas que quieras"}</p>
               <button className="underline underline-offset-4" onClick={() => setPicked(new Set(shown.map((i) => i.id)))}>Todas</button><button className="underline underline-offset-4" onClick={stopPicking}>Cancelar</button></div>
+            <button className="btn mb-2 w-full" disabled={!picked.size} onClick={() => setTrying(items!.filter((i) => picked.has(i.id)))}><UserRound size={16} />Ver en mí</button>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <button className="btn2" disabled={!picked.size || !!erasing} onClick={eraseMany}><Eraser size={16} />Quitar fondo</button>
               <select aria-label="Cambiar el tipo" className="campo !rounded-full !py-2 text-sm" disabled={!picked.size} value="" onChange={(e) => { const c = e.target.value as Category; patch({ category: c, warmth: defaultWarmth(c) }, `Ahora son: ${c}`); }}><option value="" disabled>Cambiar tipo</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
@@ -284,6 +288,7 @@ export default function Home() {
         <p className="mr-auto max-w-md">{nube === "desconectado" || nube === "sin_nube" ? "Tus prendas se guardan en este equipo. Para pasarlas a otro, lleva una copia y cárgala allá." : "Tus prendas se guardan en este equipo y en tu nube privada. Si quieres, descarga además una copia."}</p>
         <button className="btn2 text-tinta" disabled={!items?.length} onClick={() => exportAll()}><Download size={16} />Descargar copia</button>
         {send && <button className="btn2 text-tinta" disabled={!items?.length} onClick={() => exportAll(true)}><Send size={16} />Enviar copia</button>}
+        {nube !== "desconectado" && nube !== "sin_nube" && nube !== "iniciando" && <button className="btn2 text-tinta" onClick={() => setChanging(true)}><KeyRound size={16} />Cambiar la clave</button>}
         <button className="btn2 text-tinta" onClick={() => file.current?.click()}><Upload size={16} />Cargar copia</button>
         <input ref={file} type="file" accept=".json,.txt,application/json,text/plain" className="hidden" onChange={(e) => { importAll(e.target.files?.[0]); e.target.value = ""; }} />
       </footer>
@@ -291,9 +296,11 @@ export default function Home() {
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={(id) => del(id)} onWash={wash}
         onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
+      {trying && <AvatarView items={trying} onClose={() => setTrying(null)} />}
+      {changing && <Cloud change onClose={() => setChanging(false)} onDone={() => { setChanging(false); setNote("Clave cambiada. Anótala"); }} />}
       {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={(ok) => { setConnecting(false); setLinked(false); refresh(); setNote(ok ? "Listo: tu ropa se guarda en la nube" : "Clave correcta, pero falta subir tu ropa"); }} />}
       {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}
-      <div role="status" className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${picked && tab === "prendas" ? "bottom-68 sm:bottom-48" : "bottom-20 sm:bottom-5"}`}>{noteState && <p className="flex items-center gap-4 rounded-full bg-[#2b2925] px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
+      <div role="status" className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${picked && tab === "prendas" ? "bottom-80 sm:bottom-60" : "bottom-20 sm:bottom-5"}`}>{noteState && <p className="flex items-center gap-4 rounded-full bg-[#2b2925] px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
     </div>
   );
 }

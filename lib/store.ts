@@ -1,3 +1,4 @@
+import type { Avatar } from "./avatar";
 import type { Item, Outfit } from "./types";
 
 // Todo se guarda primero en este dispositivo (IndexedDB). Cada cambio queda además en una cola
@@ -68,6 +69,9 @@ export async function remove(s: S, id: string) {
 // --- Para lib/nube.ts ---
 export const meta = <T>(k: string) => read<T | undefined>("meta", (o) => o.get(k));
 export const setMeta = (v: Record<string, unknown>) => run(["meta"], "readwrite", (t) => { for (const [k, x] of Object.entries(v)) t.objectStore("meta").put(x, k); });
+/** El avatar (con la cara) no entra a la cola de la nube ni a la copia: queda en este equipo. */
+export const leerAvatar = () => meta<Avatar>("avatar");
+export const guardarAvatar = (a: Avatar) => setMeta({ avatar: a });
 /** Foto de antes de quitarle el fondo. Queda solo en este equipo, para poder volver a ella. */
 export interface Original { photo: Blob; color: string }
 export const leerOriginal = (id: string) => meta<Original>(`original:${id}`);

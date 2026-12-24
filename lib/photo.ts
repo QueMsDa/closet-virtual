@@ -1,4 +1,5 @@
 import { nearestColor } from "./colors";
+import type { Recorte } from "./avatar";
 import { ampliar, detectar, LADO, limpiar } from "./detector";
 import { backgroundMask } from "./fondo";
 import { adivinarTipo } from "./tipo";
@@ -108,3 +109,47 @@ export async function rotate(photo: Blob): Promise<Blob> {
   x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(bmp, 0, 0); bmp.close();
   return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("No se pudo girar la foto"))), "image/jpeg", 0.9));
 }
+
+/** Marca el blanco de alrededor de una prenda ya recortada, y los huecos cerrados (entre manga y cuerpo). */
+export function whiteAround(px: Uint8ClampedArray, w: number, h: number): Uint8Array {
+  const min = (i: number) => Math.min(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]), zone = new Uint8Array(w * h), seen = new Uint8Array(w * h);
+  const grow = (seeds: number[], limit: number) => { const all: number[] = [], stack = seeds.filter((i) => !seen[i] && min(i) >= limit); stack.forEach((i) => { seen[i] = 1; }); while (stack.length) { const i = stack.pop()!, x = i % w; all.push(i); for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < seen.length && !seen[j] && min(j) >= limit) { seen[j] = 1; stack.push(j); } } return all; };
+  const edge: number[] = [];
+  for (let x = 0; x < w; x++) edge.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) edge.push(y * w, y * w + w - 1);
+  for (const i of grow(edge, 249)) zone[i] = 1;
+  for (let i = 0; i < seen.length; i++) if (!seen[i] && min(i) >= 254) { const hole = grow([i], 254); if (hole.length > w * h * 0.004) for (const j of hole) zone[j] = 1; }
+  return zone;
+}
+
+const cuts = new WeakMap<Blob, Promise<Recorte | null>>();
+/** La prenda sola, con fondo transparente y sin márgenes, para ponérsela al avatar. */
+export function cutout(photo: Blob): Promise<Recorte | null> {
+  let p = cuts.get(photo);
+  if (!p) cuts.set(photo, (p = cut(photo).catch(() => null)));
+  return p;
+}
+async function cut(photo: Blob, trim = true): Promise<Recorte | null> {
+  const white = await onWhite(photo), bmp = await createImageBitmap(photo), k = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const x = c.getContext("2d", { willReadFrequently: true })!; x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  const w = c.width, h = c.height, img = x.getImageData(0, 0, w, h), px = img.data;
+  let mask: Float32Array | null;
+  if (white) {
+    const z = whiteAround(px, w, h); mask = new Float32Array(w * h);
+    for (let i = 0; i < z.length; i++) if (!z[i]) { const near = z[i - 1] || z[i + 1] || z[i - w] || z[i + w]; mask[i] = near ? Math.min(1, (255 - Math.min(px[i * 4], px[i * 4 + 1], px[i * 4 + 2])) / 60) : 1; }
+  } else mask = (await silueta(c, px, w, h)).mask;
+  if (!mask) return null;
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let i = 0; i < mask.length; i++) { px[i * 4 + 3] = Math.round(mask[i] * 255); if (mask[i] > 0.5) { const a = i % w, b = (i / w) | 0; x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); } }
+  if (x1 < x0) return null;
+  if (!trim) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
+  x.putImageData(img, 0, 0);
+  const o = document.createElement("canvas"); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+  const y = o.getContext("2d", { willReadFrequently: true })!; y.drawImage(c, -x0, -y0);
+  const d = y.getImageData(0, 0, o.width, o.height).data, alfa = new Uint8ClampedArray(o.width * o.height);
+  for (let i = 0; i < alfa.length; i++) alfa[i] = d[i * 4 + 3];
+  return { img: o, alfa };
+}
+/** Retrato sin fondo y del mismo tamaño, para elegir la cara. */
+export const portrait = (photo: Blob) => cut(photo, false).catch(() => null);
