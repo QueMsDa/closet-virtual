@@ -112,3 +112,23 @@ export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, no
     return real;
   });
 }
+
+/** Maleta: un conjunto por día llevando poco. Repite pantalón, zapatos y abrigo; cambia la parte de arriba. */
+export function planTrip(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now()): { plan: (Item[] | null)[]; pack: Item[] } {
+  const pack: Item[] = [], tops = new Map<Item, number>();
+  const isTop = (i: Item) => TOPS.includes(i.category) || i.category === "Vestidos";
+  // En la maleta no importa qué se usó ayer en casa.
+  const rested = all.map((i) => ({ ...i, lastWorn: null }));
+  const real = new Map(all.map((i) => [i.id, i]));
+  const plan = days.map((d) => {
+    let best: Item[] | null = null, top = -Infinity;
+    for (const s of suggest(rested, d, occasion, now, 60).suggestions) {
+      const items = s.items.map((i) => real.get(i.id)!);
+      const v = s.score - items.reduce((n, i) => n + (pack.includes(i) ? 0 : isTop(i) ? 0.3 : 0.9) + (tops.get(i) ?? 0) * 1.2, 0);
+      if (v > top) { top = v; best = items; }
+    }
+    for (const i of best ?? []) { if (!pack.includes(i)) pack.push(i); if (isTop(i)) tops.set(i, (tops.get(i) ?? 0) + 1); }
+    return best;
+  });
+  return { plan, pack };
+}

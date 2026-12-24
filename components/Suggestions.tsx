@@ -1,10 +1,11 @@
 "use client";
-import { Check, CloudRain, MapPin, RefreshCw, Save, Thermometer, WifiOff, X } from "lucide-react";
+import { Check, CloudRain, Luggage, MapPin, RefreshCw, Save, Thermometer, WifiOff, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { planWeek, suggest } from "@/lib/suggest";
 import { OCCASIONS, type DayWeather, type Item, type Occasion } from "@/lib/types";
 import { fetchWeather, getPlace, savedDay, searchPlace } from "@/lib/weather";
 import Photo from "./Photo";
+import Trip from "./Trip";
 
 const MANUAL: Record<string, DayWeather> = { Calor: { min: 17, max: 27, rain: 0 }, Templado: { min: 12, max: 20, rain: 10 }, Frío: { min: 3, max: 12, rain: 20 }, Lluvia: { min: 8, max: 16, rain: 90 } };
 
@@ -14,6 +15,7 @@ export default function Suggestions({ items, pinned, onUnpin, onWear, onSave }: 
   const [offset, setOffset] = useState(0);
   const [manual, setManual] = useState<string | null>(null);
   const [occasion, setOccasion] = useState<Occasion>("Casual");
+  const [trip, setTrip] = useState(false);
   const [week, setWeek] = useState(false);
   const [skip, setSkip] = useState(0);
   const [status, setStatus] = useState<"cargando" | "ok" | "sin">("cargando");
@@ -63,6 +65,7 @@ export default function Suggestions({ items, pinned, onUnpin, onWear, onSave }: 
 
   return (
     <div className="space-y-5">
+      {trip && <Trip items={items} onClose={() => setTrip(false)} />}
       <section className="rounded-3xl bg-pino p-5 text-white sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -88,6 +91,7 @@ export default function Suggestions({ items, pinned, onUnpin, onWear, onSave }: 
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Día o clima">
           {["Hoy", "Mañana"].map((d, i) => <button key={d} className="chip" aria-pressed={!manual && !showWeek && offset === i} onClick={() => { setManual(null); setWeek(false); setOffset(i); setSkip(0); }}>{d}</button>)}
           <button className="chip" aria-pressed={showWeek} onClick={() => { setManual(null); setOffset(0); setWeek(true); onUnpin(); }}>Semana</button>
+          <button className="chip flex items-center gap-1.5" onClick={() => setTrip(true)}><Luggage size={14} />Maleta</button>
           <Thermometer size={16} className="text-suave" aria-hidden />
           {Object.keys(MANUAL).map((m) => <button key={m} className="chip" aria-pressed={manual === m} onClick={() => { setManual(m); setSkip(0); }}>{m}</button>)}
         </div>

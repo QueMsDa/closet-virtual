@@ -26,6 +26,8 @@ export interface Item {
   washing?: boolean;
   worn: number;
   lastWorn: number | null;
+  /** Fechas de cada uso. */
+  usos?: number[];
   createdAt: number;
 }
 

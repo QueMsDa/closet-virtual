@@ -1,5 +1,5 @@
 "use client";
-import { Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
+import { ChartNoAxesColumn, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import BulkForm from "@/components/BulkForm";
 import Cloud from "@/components/Cloud";
@@ -7,11 +7,13 @@ import ItemForm from "@/components/ItemForm";
 import Modal from "@/components/Modal";
 import Photo from "@/components/Photo";
 import Suggestions from "@/components/Suggestions";
+import Summary from "@/components/Summary";
 import { iniciarNube, leerEstado, oirEstado, type Estado } from "@/lib/nube";
 import { all, backup, meta, put, remove, restore, setMeta } from "@/lib/store";
 import { CATEGORIES, type Category, type Item, type Outfit } from "@/lib/types";
+import { wearToday } from "@/lib/uso";
 
-type Tab = "prendas" | "sugerencias" | "outfits";
+type Tab = "prendas" | "sugerencias" | "outfits" | "resumen";
 type Note = { text: string; undo?: () => Promise<void> };
 type Order = "recientes" | "mas" | "menos";
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -64,12 +66,15 @@ export default function Home() {
     await refresh(); setEditing(null); if (pinned === id) setPinned(null);
     setNote("Prenda eliminada", old && (async () => { await put("items", old); if (before.length) await put("outfits", ...before); await refresh(); setNote("Prenda recuperada"); }));
   }
+  function combine(i: Item) { setPinned(i.id); setEditing(null); setTab("sugerencias"); window.scrollTo(0, 0); }
   async function saveMany(v: Item[]) { await put("items", ...v); navigator.storage?.persist?.(); await refresh(); setMany(null); setNote(`${v.length} ${v.length === 1 ? "prenda guardada" : "prendas guardadas"}`); }
   async function wash(i: Item) { await put("items", { ...i, washing: !i.washing }); await refresh(); setEditing(null); setNote(i.washing ? "Lista para usar otra vez" : "En lavado: no la sugeriré hasta que esté limpia"); }
   async function removeOutfit(o: Outfit) { await remove("outfits", o.id); await refresh(); setNote("Outfit eliminado", async () => { await put("outfits", o); await refresh(); setNote("Outfit recuperado"); }); }
   async function wear(ids: string[]) {
-    await put("items", ...(items ?? []).filter((i) => ids.includes(i.id)).map((i) => ({ ...i, worn: i.worn + 1, lastWorn: Date.now() })));
-    await refresh(); setNote("Anotado. Mañana te sugeriré algo distinto.");
+    const now = Date.now(), before = (items ?? []).filter((i) => ids.includes(i.id) && wearToday(i, now) !== i);
+    if (!before.length) return setNote("Ya estaba anotado para hoy");
+    await put("items", ...before.map((i) => wearToday(i, now)));
+    await refresh(); setNote("Anotado para hoy", async () => { await put("items", ...before); await refresh(); setNote("Quitado del historial"); });
   }
   async function saveOutfit(ids: string[], name = "") { await put("outfits", { id: crypto.randomUUID(), name: name.trim() || `Outfit ${outfits.length + 1}`, itemIds: ids, createdAt: Date.now() }); await refresh(); setNote("Outfit guardado"); }
   async function exportAll(share = false) {
@@ -122,14 +127,16 @@ export default function Home() {
       )}
 
       <nav className="z-10 flex gap-1 border-linea max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:border-t max-sm:bg-white max-sm:pb-[env(safe-area-inset-bottom)] sm:mb-5 sm:border-b" aria-label="Secciones">
-        {([["prendas", "Prendas", Shirt], ["sugerencias", "Qué me pongo", CloudSun], ["outfits", "Outfits", Heart]] as const).map(([id, label, Icon]) => (
+        {([["prendas", "Prendas", Shirt], ["sugerencias", "Qué me pongo", CloudSun], ["outfits", "Outfits", Heart], ["resumen", "Resumen", ChartNoAxesColumn]] as const).map(([id, label, Icon]) => (
           <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}
-            className="flex items-center gap-2 border-transparent px-3 py-2.5 text-sm font-medium text-suave aria-[current]:border-pino aria-[current]:text-pino max-sm:flex-1 max-sm:flex-col max-sm:gap-1 max-sm:text-xs sm:-mb-px sm:border-b-2"><Icon size={16} />{label}</button>
+            className="flex items-center gap-2 border-transparent px-3 py-2.5 text-sm font-medium text-suave aria-[current]:border-pino aria-[current]:text-pino max-sm:flex-1 max-sm:flex-col max-sm:px-1 max-sm:whitespace-nowrap max-sm:gap-1 max-sm:text-xs sm:-mb-px sm:border-b-2"><Icon size={16} />{label}</button>
         ))}
       </nav>
 
       {items === null ? <p className="text-suave">Abriendo tu closet…</p> : tab === "sugerencias" ? (
         <Suggestions items={items} pinned={pinned} onUnpin={() => setPinned(null)} onWear={wear} onSave={(x) => saveOutfit(x.map((i) => i.id))} />
+      ) : tab === "resumen" ? (
+        <Summary items={items} onOpen={setEditing} onCombine={combine} />
       ) : tab === "outfits" ? (
         <>
           <button className="btn2 mb-4" disabled={items.length < 2} onClick={() => setBuilding(true)}><Plus size={16} />Armar outfit</button>
@@ -191,7 +198,7 @@ export default function Home() {
       </footer>
 
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={del} onWash={wash}
-        onMany={(f) => { setEditing(null); setMany(f); }} onCombine={(i) => { setPinned(i.id); setEditing(null); setTab("sugerencias"); window.scrollTo(0, 0); }} />}
+        onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
       {connecting && <Cloud onClose={() => setConnecting(false)} onDone={() => { setConnecting(false); refresh(); }} />}
       {building && items && <Builder items={items} onClose={() => setBuilding(false)} onSave={async (ids, n) => { await saveOutfit(ids, n); setBuilding(false); }} />}

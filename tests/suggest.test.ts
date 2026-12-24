@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planWeek, suggest, neededWarmth, needsLayer } from "../lib/suggest.ts";
+import { planTrip, planWeek, suggest, neededWarmth, needsLayer } from "../lib/suggest.ts";
 import { harmony, nearestColor } from "../lib/colors.ts";
 import type { Item } from "../lib/types.ts";
 
@@ -64,4 +64,12 @@ test("semana: un conjunto por día, sin repetir combinación ni tocar los datos"
   assert.ok(new Set(p.map((s) => s!.items.map((i) => i.id).sort().join())).size >= 6);
   for (const s of p) for (const i of s!.items) assert.ok(c.includes(i));
   assert.deepEqual(planWeek([], days, "Casual", now), Array(7).fill(null));
+});
+test("maleta: cubre todos los días con pocas prendas y repite lo de abajo", () => {
+  const c = [...closet(), it("Remeras", "Gris", 1), it("Zapatos", "Negro", 2), it("Abrigos", "Beige", 3)];
+  const { plan, pack } = planTrip(c, [cold, cold, cold, cold], "Casual", now);
+  assert.ok(plan.every((p) => p && p.length >= 4)); for (const p of plan) for (const i of p!) assert.ok(pack.includes(i) && c.includes(i));
+  const n = (k: string) => pack.filter((i) => i.category === k).length;
+  assert.equal(n("Zapatos"), 1); assert.equal(n("Abrigos"), 1); assert.ok(n("Pantalones") <= 2); assert.ok(n("Remeras") + n("Camisas") >= 3);
+  assert.deepEqual(planTrip([], [cold], "Casual", now), { plan: [null], pack: [] });
 });

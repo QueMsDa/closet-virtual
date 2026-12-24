@@ -1,4 +1,5 @@
 import { nearestColor } from "./colors";
+import { backgroundMask } from "./fondo";
 
 const SIZE = 900;
 
@@ -35,4 +36,37 @@ export async function processPhoto(file: File): Promise<{ photo: Blob; color: st
   const color = Object.entries(votes).sort((a, b) => b[1] - a[1])[0][0];
   const photo = await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("No se pudo guardar la foto"))), "image/jpeg", 0.85));
   return { photo, color };
+}
+
+/** Deja la prenda sobre blanco y centrada. Devuelve null si el fondo no es liso. */
+export async function removeBackground(photo: Blob): Promise<{ photo: Blob; color: string } | null> {
+  const bmp = await createImageBitmap(photo), w = bmp.width, h = bmp.height;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true })!;
+  x.drawImage(bmp, 0, 0); bmp.close();
+  const img = x.getImageData(0, 0, w, h), px = img.data, mask = backgroundMask(px, w, h);
+  if (!mask) return null;
+  const votes: Record<string, number> = {};
+  let x0 = w, x1 = 0, y0 = h, y1 = 0;
+  for (let i = 0; i < mask.length; i++) {
+    const cx = i % w, cy = (i / w) | 0;
+    if (!mask[i]) {
+      if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cy < y0) y0 = cy; if (cy > y1) y1 = cy;
+      if (i % 7 === 0) { const n = nearestColor(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]); votes[n] = (votes[n] ?? 0) + 1; }
+    }
+    // Borde suave: transparencia según cuántos vecinos son fondo.
+    let bg = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const a = cx + dx, b = cy + dy; if (a >= 0 && b >= 0 && a < w && b < h) { bg += mask[b * w + a]; n++; } }
+    px[i * 4 + 3] = mask[i] ? 0 : Math.round(255 * (1 - bg / n));
+  }
+  x.putImageData(img, 0, 0);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, pad = Math.round(Math.max(cw, ch) * 0.07);
+  const o = document.createElement("canvas");
+  // Proporción 4:5, la misma de las tarjetas, para que no se corte.
+  o.width = Math.round(Math.max(cw + pad * 2, (ch + pad * 2) * 0.8)); o.height = Math.round(o.width / 0.8);
+  const y = o.getContext("2d")!;
+  y.fillStyle = "#fff"; y.fillRect(0, 0, o.width, o.height);
+  y.drawImage(c, x0, y0, cw, ch, Math.round((o.width - cw) / 2), Math.round((o.height - ch) / 2), cw, ch);
+  const out = await new Promise<Blob | null>((ok) => o.toBlob(ok, "image/jpeg", 0.88));
+  return out && { photo: out, color: Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Gris" };
 }

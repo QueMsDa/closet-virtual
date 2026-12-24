@@ -2,12 +2,12 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { COLOR_NAMES } from "@/lib/colors";
-import { processPhoto } from "@/lib/photo";
+import { processPhoto, removeBackground } from "@/lib/photo";
 import { autoName, CATEGORIES, defaultWarmth, type Category, type Item } from "@/lib/types";
 import Modal from "./Modal";
 import Photo from "./Photo";
 
-interface Row { id: string; photo: Blob; color: string; category: Category }
+interface Row { id: string; photo: Blob; color: string; clean?: { photo: Blob; color: string } | null; original?: { photo: Blob; color: string }; category: Category }
 
 /** Varias fotos a la vez: solo hay que revisar el tipo y el color de cada una. */
 export default function BulkForm({ files, onClose, onSave }: { files: File[]; onClose: () => void; onSave: (i: Item[]) => Promise<void> }) {
@@ -15,6 +15,7 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
   const [done, setDone] = useState(0);
   const [failed, setFailed] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [cleaned, setCleaned] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -35,14 +36,25 @@ export default function BulkForm({ files, onClose, onSave }: { files: File[]; on
     setBusy(true); setError("");
     const now = Date.now();
     try {
-      await onSave(rows.map((r, n) => ({ ...r, name: autoName(r.category, r.color), warmth: defaultWarmth(r.category), occasions: ["Casual"], favorite: false, worn: 0, lastWorn: null, createdAt: now - n })));
+      await onSave(rows.map((r, n) => ({ id: r.id, photo: r.photo, color: r.color, category: r.category, name: autoName(r.category, r.color), warmth: defaultWarmth(r.category), occasions: ["Casual"], favorite: false, worn: 0, lastWorn: null, createdAt: now - n })));
     } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
+  }
+  /** Se quita solo donde el fondo es liso; las demás fotos quedan como estaban. */
+  async function toggleClean() {
+    if (cleaned) { setRows((p) => p.map((r) => (r.original ? { ...r, ...r.original, original: undefined } : r))); return setCleaned(false); }
+    setBusy(true);
+    for (const r of rows) {
+      const c = r.clean === undefined ? await removeBackground(r.photo).catch(() => null) : r.clean;
+      edit(r.id, c ? { ...c, clean: c, original: { photo: r.photo, color: r.color } } : { clean: null });
+    }
+    setBusy(false); setCleaned(true);
   }
   const loading = done < files.length;
 
   return (
     <Modal title={`Agregar ${files.length} prendas`} onClose={onClose}>
       <p className="mb-3 text-sm text-suave">{loading ? `Preparando foto ${done + 1} de ${files.length}…` : "Revisa el tipo y el color. Lo demás lo puedes cambiar después."}</p>
+      {!loading && rows.length > 0 && <button type="button" className="btn2 mb-3 w-full" disabled={busy} onClick={toggleClean}>{cleaned ? "Volver a las fotos originales" : busy ? "Quitando fondos…" : "Quitar el fondo de todas"}</button>}
       <ul className="space-y-2">
         {rows.map((r, n) => (
           <li key={r.id} className="flex items-center gap-3 rounded-2xl border border-linea bg-white p-2">

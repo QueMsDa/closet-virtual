@@ -21,13 +21,16 @@ export async function searchPlace(q: string): Promise<Place | null> {
   return p ? { name: p.name, lat: p.latitude, lon: p.longitude } : null;
 }
 
+/** Pronóstico de un lugar, sin guardarlo (hasta 16 días). */
+export async function forecast(p: Place, days = 7): Promise<{ days: DayWeather[]; dates: string[] }> {
+  const x = (await json(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&daily=apparent_temperature_max,apparent_temperature_min,precipitation_probability_max&timezone=auto&forecast_days=${days}`)).daily;
+  const all = (x.time as string[]).map((date, i) => ({ date, max: x.apparent_temperature_max[i], min: x.apparent_temperature_min[i], rain: x.precipitation_probability_max[i] ?? 0 })).filter((d) => d.max !== null && d.min !== null);
+  return { dates: all.map((d) => d.date), days: all.map((d) => ({ max: Math.round(d.max), min: Math.round(d.min), rain: d.rain })) };
+}
+
 export async function fetchWeather(p: Place): Promise<Weather> {
-  const d = await json(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&daily=apparent_temperature_max,apparent_temperature_min,precipitation_probability_max&timezone=auto&forecast_days=7`);
-  const x = d.daily;
-  const days: DayWeather[] = x.time.map((_: string, i: number) => ({
-    max: Math.round(x.apparent_temperature_max[i]), min: Math.round(x.apparent_temperature_min[i]), rain: x.precipitation_probability_max[i] ?? 0,
-  }));
-  const w: Weather = { place: p.name, at: Date.now(), days, firstDate: x.time[0] };
+  const f = await forecast(p);
+  const w: Weather = { place: p.name, at: Date.now(), days: f.days, firstDate: f.dates[0] };
   localStorage.setItem(KEY, JSON.stringify(w));
   localStorage.setItem(PLACE, JSON.stringify(p));
   return w;

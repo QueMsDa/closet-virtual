@@ -1,8 +1,8 @@
 "use client";
-import { Camera, Sparkles, Trash2, WashingMachine } from "lucide-react";
+import { Camera, Eraser, Sparkles, Undo2, Trash2, WashingMachine } from "lucide-react";
 import { useState } from "react";
 import { COLOR_NAMES } from "@/lib/colors";
-import { processPhoto } from "@/lib/photo";
+import { processPhoto, removeBackground } from "@/lib/photo";
 import { autoName, CATEGORIES, defaultWarmth, OCCASIONS, type Category, type Item, type Occasion, type Warmth } from "@/lib/types";
 import Modal from "./Modal";
 import Photo from "./Photo";
@@ -18,6 +18,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
   const [color, setColor] = useState(item?.color ?? "Negro");
   const [warmth, setWarmth] = useState<Warmth>(item?.warmth ?? 1);
   const [occasions, setOccasions] = useState<Occasion[]>(item?.occasions ?? ["Casual"]);
+  const [original, setOriginal] = useState<{ photo: Blob; color: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -25,8 +26,18 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
   async function choose(f?: File) {
     if (!f) return;
     setBusy(true); setError("");
-    try { const r = await processPhoto(f); setPhoto(r.photo); setColor(r.color); }
+    try { const r = await processPhoto(f); setPhoto(r.photo); setColor(r.color); setOriginal(null); }
     catch (e) { setError(e instanceof Error ? e.message : "No se pudo leer la foto"); }
+    setBusy(false);
+  }
+
+  async function erase() {
+    if (!photo) return;
+    if (original) { setPhoto(original.photo); setColor(original.color); return setOriginal(null); }
+    setBusy(true); setError("");
+    const r = await removeBackground(photo).catch(() => null);
+    if (r) { setOriginal({ photo, color }); setPhoto(r.photo); setColor(r.color); }
+    else setError("El fondo de esta foto no es liso. Prueba con la prenda sobre una pared o una cama de un solo color.");
     setBusy(false);
   }
 
@@ -37,7 +48,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
     try {
       await onSave({
         id: item?.id ?? crypto.randomUUID(), name: name.trim() || autoName(category, color), category, color, warmth, occasions, photo,
-        favorite: item?.favorite ?? false, washing: item?.washing ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, createdAt: item?.createdAt ?? Date.now(),
+        favorite: item?.favorite ?? false, washing: item?.washing ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, usos: item?.usos, createdAt: item?.createdAt ?? Date.now(),
       });
     } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
   }
@@ -55,6 +66,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
           {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />{busy ? "Preparando la foto…" : item ? "Cambiar la foto" : "Elige una o varias fotos"}</>}
           <input type="file" accept="image/*,.heic,.heif" multiple={!item} className="sr-only" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length > 1) onMany(f); else choose(f[0]); }} />
         </label>
+        {photo && <button type="button" className="btn2 w-full" disabled={busy} onClick={erase}>{original ? <><Undo2 size={16} />Volver a la foto original</> : <><Eraser size={16} />Quitar el fondo</>}</button>}
         <label className="block text-sm font-medium">Nombre (opcional)
           <input className="campo mt-1 font-normal" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Ej.: camisa celeste de lino" />
         </label>
