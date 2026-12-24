@@ -1,14 +1,6 @@
 import type { NextConfig } from "next";
 
-const nextConfig: NextConfig = {
-  images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "*.public.blob.vercel-storage.com",
-      },
-    ],
-  },
-};
+// Sitio 100 % estático: no necesita servidor, base de datos ni claves.
+const nextConfig: NextConfig = { output: "export" };
 
 export default nextConfig;

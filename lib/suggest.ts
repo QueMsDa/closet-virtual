@@ -1,0 +1,86 @@
+import { harmony } from "./colors.ts";
+import type { DayWeather, Item, Occasion } from "./types.ts";
+
+export interface Suggestion { items: Item[]; score: number; reasons: string[] }
+
+const TOPS = ["Remeras", "Camisas"];
+const BOTTOMS = ["Pantalones", "Shorts"];
+const DAY = 86_400_000;
+
+/** Cuánto abrigo pide el día: 1 calor, 2 templado, 3 frío. */
+export function neededWarmth(w: DayWeather): 1 | 2 | 3 {
+  const t = w.max * 0.65 + w.min * 0.35;
+  return t >= 22 ? 1 : t >= 14 ? 2 : 3;
+}
+
+export function needsLayer(w: DayWeather): boolean {
+  return w.min < 12 || w.max < 18 || w.rain >= 60;
+}
+
+function itemScore(i: Item, need: number, occasion: Occasion, now: number): number {
+  let s = 3 - Math.abs(i.warmth - need) * 1.1;
+  s += i.occasions.includes(occasion) ? 2 : i.occasions.length ? -2 : 0;
+  if (i.favorite) s += 0.6;
+  if (i.lastWorn) {
+    const d = (now - i.lastWorn) / DAY;
+    if (d < 2) s -= 2; else if (d < 5) s -= 0.8;
+  } else s += 0.3;
+  return s;
+}
+
+export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Date.now(), count = 3): { suggestions: Suggestion[]; missing: string[] } {
+  const need = neededWarmth(w), layer = needsLayer(w);
+  const pick = (cats: string[], n: number) =>
+    all.filter((i) => cats.includes(i.category))
+      .map((i) => ({ i, s: itemScore(i, need, occasion, now) }))
+      .sort((a, b) => b.s - a.s).slice(0, n);
+
+  const tops = pick(TOPS, 8), sweaters = pick(["Buzos"], 4), bottoms = pick(need === 3 && all.some((i) => i.category === "Pantalones") ? ["Pantalones"] : BOTTOMS, 8), dresses = pick(["Vestidos"], 4);
+  const shoes = pick(["Zapatos"], 4), coats = pick(["Abrigos"], 4), extras = pick(["Accesorios"], 1);
+
+  const missing: string[] = [];
+  const upper = tops.length ? tops : sweaters;
+  if (!upper.length && !dresses.length) missing.push("una remera o camisa");
+  if (!bottoms.length && !dresses.length) missing.push("un pantalón o short");
+  if (!shoes.length) missing.push("zapatos");
+  if (layer && !coats.length && !sweaters.length) missing.push("un abrigo o buzo");
+
+  type P = { i: Item; s: number };
+  const bases: P[][] = [];
+  for (const t of upper) for (const b of bottoms) bases.push([t, b]);
+  for (const d of dresses) bases.push([d]);
+
+  const layersFor = (base: P[]): (P | null)[] => {
+    const l = layer ? [...coats, ...sweaters].filter((x) => !base.some((p) => p.i.id === x.i.id)) : [];
+    return l.length ? l : [null];
+  };
+  const feet: (P | null)[] = shoes.length ? shoes : [null];
+
+  const combos: Suggestion[] = [];
+  for (const base of bases) for (const l of layersFor(base)) for (const f of feet) {
+    const ps = [...base, l, f].filter((p): p is P => p !== null);
+    let h = 0, n = 0;
+    for (let a = 0; a < ps.length; a++) for (let b = a + 1; b < ps.length; b++) { h += harmony(ps[a].i.color, ps[b].i.color); n++; }
+    const color = n ? h / n : 0.7;
+    const score = ps.reduce((x, p) => x + p.s, 0) / ps.length + color * 3;
+    const reasons: string[] = [];
+    if (layer && l) reasons.push(w.rain >= 60 ? "Lleva abrigo: hay probabilidad de lluvia" : "Con abrigo para las horas frías");
+    if (need === 1) reasons.push("Prendas frescas para el calor");
+    if (color >= 0.85) reasons.push("Los colores combinan bien");
+    if (ps.every((p) => p.i.occasions.includes(occasion))) reasons.push(`Todo sirve para ${occasion.toLowerCase()}`);
+    if (ps.some((p) => p.i.favorite)) reasons.push("Incluye una favorita");
+    combos.push({ items: ps.map((p) => p.i), score, reasons });
+  }
+  combos.sort((a, b) => b.score - a.score);
+
+  // Variedad: cada propuesta nueva cambia la parte principal del conjunto.
+  const out: Suggestion[] = [];
+  for (const maxShared of [1, 2, 99]) for (const c of combos) {
+    if (out.length >= count) break;
+    if (out.includes(c)) continue;
+    if (out.every((o) => o.items.filter((i) => c.items.includes(i)).length <= maxShared)) out.push(c);
+  }
+  const extra = extras[0];
+  if (extra && extra.s > 2) for (const s of out) s.items = [...s.items, extra.i];
+  return { suggestions: out, missing };
+}

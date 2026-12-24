@@ -1,0 +1,82 @@
+"use client";
+import { Camera, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { COLOR_NAMES } from "@/lib/colors";
+import { processPhoto } from "@/lib/photo";
+import { CATEGORIES, OCCASIONS, type Category, type Item, type Occasion, type Warmth } from "@/lib/types";
+import Modal from "./Modal";
+import Photo from "./Photo";
+
+const WARMTH: [Warmth, string][] = [[1, "Fresca"], [2, "Intermedia"], [3, "Abrigada"]];
+const DEFAULT_WARMTH: Partial<Record<Category, Warmth>> = { Remeras: 1, Shorts: 1, Vestidos: 1, Buzos: 3, Abrigos: 3 };
+
+interface Props { item: Item | null; onClose: () => void; onSave: (i: Item) => Promise<void>; onDelete: (id: string) => Promise<void> }
+
+export default function ItemForm({ item, onClose, onSave, onDelete }: Props) {
+  const [photo, setPhoto] = useState<Blob | null>(item?.photo ?? null);
+  const [name, setName] = useState(item?.name ?? "");
+  const [category, setCategory] = useState<Category>(item?.category ?? "Remeras");
+  const [color, setColor] = useState(item?.color ?? "Negro");
+  const [warmth, setWarmth] = useState<Warmth>(item?.warmth ?? 1);
+  const [occasions, setOccasions] = useState<Occasion[]>(item?.occasions ?? ["Casual"]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+
+  async function choose(f?: File) {
+    if (!f) return;
+    setBusy(true); setError("");
+    try { const r = await processPhoto(f); setPhoto(r.photo); setColor(r.color); }
+    catch (e) { setError(e instanceof Error ? e.message : "No se pudo leer la foto"); }
+    setBusy(false);
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!photo) return setError("Elige una foto de la prenda");
+    setBusy(true); setError("");
+    try {
+      await onSave({
+        id: item?.id ?? crypto.randomUUID(), name: name.trim() || `${category} ${color.toLowerCase()}`, category, color, warmth, occasions, photo,
+        favorite: item?.favorite ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, createdAt: item?.createdAt ?? Date.now(),
+      });
+    } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
+  }
+
+  return (
+    <Modal title={item ? "Editar prenda" : "Agregar prenda"} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <label className="flex h-52 w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed border-linea bg-white text-sm text-suave focus-within:border-pino2 hover:border-pino2">
+          {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />Elige o toma una foto</>}
+          <input type="file" accept="image/*" className="sr-only" onChange={(e) => choose(e.target.files?.[0])} />
+        </label>
+        <label className="block text-sm font-medium">Nombre (opcional)
+          <input className="campo mt-1 font-normal" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Ej.: camisa celeste de lino" />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-sm font-medium">Tipo
+            <select className="campo mt-1 font-normal" value={category} onChange={(e) => { const c = e.target.value as Category; setCategory(c); setWarmth(DEFAULT_WARMTH[c] ?? 2); }}>
+              {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm font-medium">Color
+            <select className="campo mt-1 font-normal" value={color} onChange={(e) => setColor(e.target.value)}>
+              {COLOR_NAMES.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </label>
+        </div>
+        <fieldset><legend className="mb-1.5 text-sm font-medium">¿Qué tanto abriga?</legend>
+          <div className="flex flex-wrap gap-2">{WARMTH.map(([v, l]) => <button key={v} type="button" className="chip" aria-pressed={warmth === v} onClick={() => setWarmth(v)}>{l}</button>)}</div>
+        </fieldset>
+        <fieldset><legend className="mb-1.5 text-sm font-medium">¿Para qué la usas?</legend>
+          <div className="flex flex-wrap gap-2">{OCCASIONS.map((o) => <button key={o} type="button" className="chip" aria-pressed={occasions.includes(o)} onClick={() => setOccasions((p) => (p.includes(o) ? p.filter((x) => x !== o) : [...p, o]))}>{o}</button>)}</div>
+        </fieldset>
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        <div className="flex gap-2">
+          <button className="btn flex-1 py-3" disabled={busy}>{busy ? "Un momento…" : "Guardar prenda"}</button>
+          {item && <button type="button" className="btn2 text-red-700" onClick={() => (confirm ? onDelete(item.id) : setConfirm(true))}><Trash2 size={16} />{confirm ? "Sí, eliminar" : "Eliminar"}</button>}
+        </div>
+      </form>
+    </Modal>
+  );
+}

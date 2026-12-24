@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { suggest, neededWarmth, needsLayer } from "../lib/suggest.ts";
+import { harmony, nearestColor } from "../lib/colors.ts";
+import type { Item } from "../lib/types.ts";
+
+let n = 0;
+const it = (category: Item["category"], color: string, warmth: 1 | 2 | 3, extra: Partial<Item> = {}): Item =>
+  ({ id: String(++n), name: category, category, color, warmth, occasions: ["Casual"], photo: new Blob(), favorite: false, worn: 0, lastWorn: null, createdAt: n, ...extra });
+const cold = { min: 4, max: 13, rain: 10 }, hot = { min: 17, max: 29, rain: 0 }, now = 1e12;
+const closet = () => [it("Remeras", "Blanco", 1), it("Remeras", "Rojo", 1), it("Camisas", "Celeste", 2), it("Pantalones", "Azul marino", 2), it("Pantalones", "Negro", 3), it("Shorts", "Beige", 1), it("Abrigos", "Negro", 3), it("Zapatos", "Marrón", 2)];
+
+test("con frío lleva abrigo y nunca short", () => {
+  const { suggestions } = suggest(closet(), cold, "Casual", now);
+  assert.equal(suggestions.length, 3);
+  for (const s of suggestions) { const c = s.items.map((i) => i.category); assert.ok(c.includes("Abrigos")); assert.ok(!c.includes("Shorts")); }
+});
+test("con calor no pone abrigo y prefiere short", () => {
+  const { suggestions } = suggest(closet(), hot, "Casual", now);
+  for (const s of suggestions) assert.ok(!s.items.some((i) => i.category === "Abrigos"));
+  assert.ok(suggestions[0].items.some((i) => i.category === "Shorts"));
+});
+test("lluvia pide abrigo aunque esté templado", () => { assert.ok(needsLayer({ min: 14, max: 22, rain: 80 })); assert.equal(neededWarmth(hot), 1); assert.equal(neededWarmth(cold), 3); });
+test("respeta la ocasión", () => {
+  const work = it("Camisas", "Blanco", 2, { occasions: ["Trabajo"] });
+  assert.ok(suggest([...closet(), work], cold, "Trabajo", now).suggestions[0].items.includes(work));
+});
+test("evita repetir lo usado ayer", () => {
+  const c = [it("Remeras", "Blanco", 1, { lastWorn: now - 864e5 }), it("Remeras", "Blanco", 1), it("Shorts", "Negro", 1)];
+  assert.ok(suggest(c, hot, "Casual", now).suggestions[0].items.includes(c[1]));
+});
+test("closet vacío o incompleto dice qué falta", () => {
+  const r = suggest([], cold, "Casual", now);
+  assert.equal(r.suggestions.length, 0); assert.equal(r.missing.length, 4);
+  assert.deepEqual(suggest([it("Remeras", "Gris", 1), it("Pantalones", "Azul", 2)], hot, "Casual", now).missing, ["zapatos"]);
+});
+test("un buzo no se duplica como capa y no hay prendas repetidas", () => {
+  const { suggestions } = suggest([it("Buzos", "Gris", 3), it("Pantalones", "Negro", 2)], cold, "Casual", now);
+  for (const s of suggestions) assert.equal(new Set(s.items).size, s.items.length);
+  assert.equal(suggestions.length, 1);
+});
+test("vestido funciona solo", () => assert.equal(suggest([it("Vestidos", "Negro", 1)], hot, "Fiesta", now).suggestions.length, 1));
+test("colores", () => { assert.equal(nearestColor(250, 250, 250), "Blanco"); assert.equal(nearestColor(190, 30, 40), "Rojo"); assert.equal(harmony("Rojo", "Azul"), harmony("Azul", "Rojo")); assert.ok(harmony("Negro", "Rojo") > harmony("Verde", "Rojo")); });

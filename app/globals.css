@@ -2,13 +2,23 @@
 
 @theme inline {
   --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-pino: #1f3d36;
+  --color-pino2: #2f5a50;
+  --color-lino: #f7f5f1;
+  --color-linea: #e4dfd5;
+  --color-tinta: #23211d;
+  --color-suave: #6b665c;
 }
 
-body {
-  font-family: var(--font-geist-sans), Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-
+body { font-family: var(--font-geist-sans), Arial, sans-serif; background: #f7f5f1; color: #23211d; }
+button:not(:disabled), select, label[for] { cursor: pointer; }
+:focus-visible { outline: 2px solid #2f5a50; outline-offset: 2px; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
-.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-pino px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-pino2 disabled:opacity-50; }
+  .btn2 { @apply inline-flex items-center justify-center gap-2 rounded-full border border-linea bg-white px-4 py-2 text-sm font-medium transition-colors hover:border-pino2 disabled:opacity-50; }
+  .campo { @apply w-full rounded-xl border border-linea bg-white px-3 py-2.5 text-base sm:text-sm; }
+  .chip { @apply shrink-0 rounded-full border border-linea bg-white px-3.5 py-1.5 text-sm transition-colors hover:border-pino2 aria-pressed:border-pino aria-pressed:bg-pino aria-pressed:text-white; }
+}
