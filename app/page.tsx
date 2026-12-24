@@ -1,5 +1,5 @@
 "use client";
-import { ChartNoAxesColumn, CheckCheck, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Pencil, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
+import { ChartNoAxesColumn, CheckCheck, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, Eraser, Pencil, Plus, Search, Send, Shirt, Trash2, Upload, WashingMachine, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { nuevoId } from "@/lib/id";
 import BulkForm from "@/components/BulkForm";
@@ -10,8 +10,9 @@ import Photo from "@/components/Photo";
 import Suggestions from "@/components/Suggestions";
 import Summary from "@/components/Summary";
 import { iniciarNube, leerDetalle, leerEstado, oirEstado, sincronizar, type Estado } from "@/lib/nube";
-import { all, backup, meta, put, remove, restore, setMeta } from "@/lib/store";
-import { CATEGORIES, type Category, type Item, type Outfit } from "@/lib/types";
+import { onWhite, removeBackground } from "@/lib/photo";
+import { all, backup, guardarOriginal, limpiarOriginales, meta, put, remove, restore, setMeta, uno, type Original } from "@/lib/store";
+import { CATEGORIES, defaultWarmth, type Category, type Item, type Outfit } from "@/lib/types";
 import { wearToday } from "@/lib/uso";
 
 type Tab = "prendas" | "sugerencias" | "outfits" | "resumen";
@@ -35,6 +36,8 @@ export default function Home() {
   const [onlyWash, setOnlyWash] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [sure, setSure] = useState(false);
+  const [erasing, setErasing] = useState<{ n: number; total: number } | null>(null);
+  const stopErasing = useRef(false);
   const [avoid, setAvoid] = useState<ReadonlySet<string>>(new Set());
   const [noteState, setNoteState] = useState<Note | null>(null);
   const setNote = useCallback((text: string, undo?: Note["undo"]) => setNoteState({ text, undo }), []);
@@ -65,9 +68,10 @@ export default function Home() {
   }, [setNote]);
   useEffect(() => { meta<number>("copia").then((t) => setNeedsCopy(Date.now() - (t ?? 0) > 14 * 86_400_000), () => {}); meta<string[]>("rechazos").then((v) => setAvoid(new Set(v)), () => {}); }, []);
   useEffect(() => iniciarNube(refresh), [refresh]);
+  useEffect(() => { limpiarOriginales().catch(() => {}); }, []);
   useEffect(() => { if (!noteState) return; const t = setTimeout(() => setNoteState(null), noteState.undo ? 8000 : 4000); return () => clearTimeout(t); }, [noteState]);
 
-  async function save(i: Item) { await put("items", i); navigator.storage?.persist?.(); await refresh(); setEditing(null); setNote("Prenda guardada"); }
+  async function save(i: Item, original: Original | null) { await put("items", i); await guardarOriginal(i.id, original).catch(() => {}); navigator.storage?.persist?.(); await refresh(); setEditing(null); setNote("Prenda guardada"); }
   async function del(...ids: string[]) {
     const old = (items ?? []).filter((i) => ids.includes(i.id)), before = outfits.filter((o) => o.itemIds.some((x) => ids.includes(x)));
     for (const id of ids) await remove("items", id);
@@ -78,7 +82,7 @@ export default function Home() {
     setNote(one ? "Prenda eliminada" : `${ids.length} prendas eliminadas`, (async () => { await put("items", ...old); if (before.length) await put("outfits", ...before); await refresh(); setNote(one ? "Prenda recuperada" : "Prendas recuperadas"); }));
   }
   function combine(i: Item) { setPinned(i.id); setEditing(null); setTab("sugerencias"); window.scrollTo(0, 0); }
-  async function saveMany(v: Item[]) { await put("items", ...v); navigator.storage?.persist?.(); await refresh(); setMany(null); setNote(`${v.length} ${v.length === 1 ? "prenda guardada" : "prendas guardadas"}`); }
+  async function saveMany(v: Item[], originals: Map<string, Original>) { await put("items", ...v); for (const [id, o] of originals) await guardarOriginal(id, o).catch(() => {}); navigator.storage?.persist?.(); await refresh(); setMany(null); setNote(`${v.length} ${v.length === 1 ? "prenda guardada" : "prendas guardadas"}`); }
   async function wash(i: Item) { await put("items", { ...i, washing: !i.washing }); await refresh(); setEditing(null); setNote(i.washing ? "Lista para usar otra vez" : "En lavado: no la sugeriré hasta que esté limpia"); }
   function stopPicking() { setPicked(null); setSure(false); }
   /** Aplica un cambio a todas las seleccionadas, con opción de deshacer. */
@@ -87,6 +91,32 @@ export default function Home() {
     await put("items", ...before.map((i) => ({ ...i, ...change })));
     await refresh(); stopPicking();
     setNote(text, async () => { await put("items", ...before); await refresh(); setNote("Cambio deshecho"); });
+  }
+  /** Quita el fondo a las elegidas, una por una. Guarda cada original para poder volver. */
+  async function eraseMany() {
+    const ids = [...(picked ?? [])], done: { id: string; before: Original }[] = [];
+    let same = 0, missed = 0;
+    stopPicking(); stopErasing.current = false;
+    for (let n = 0; n < ids.length && !stopErasing.current; n++) {
+      setErasing({ n: n + 1, total: ids.length });
+      const id = ids[n], seen = (await uno("items", id)) as Item | undefined;
+      if (!seen) continue;
+      if (await onWhite(seen.photo).catch(() => false)) { same++; continue; }
+      const r = await removeBackground(seen.photo).catch(() => null);
+      // Se vuelve a leer: pudo editarse, borrarse o llegar un cambio de otro equipo mientras tanto.
+      const now = (await uno("items", id)) as Item | undefined;
+      if (!now || now.photo.size !== seen.photo.size) continue;
+      if (!r) { missed++; continue; }
+      const before = { photo: seen.photo, color: seen.color };
+      await guardarOriginal(id, before); await put("items", { ...now, photo: r.photo });
+      done.push({ id, before }); await refresh();
+    }
+    setErasing(null);
+    const text = [done.length ? `Fondo quitado: ${done.length}` : "Sin cambios", same && `${same} ya estaban listas`, missed && `${missed} no se distinguen bien`].filter(Boolean).join(" · ");
+    setNote(text, done.length ? async () => {
+      for (const d of done) { const i = (await uno("items", d.id)) as Item | undefined; if (i) await put("items", { ...i, photo: d.before.photo }); await guardarOriginal(d.id, null); }
+      await refresh(); setNote("Fotos originales recuperadas");
+    } : undefined);
   }
   async function storeAvoid(v: ReadonlySet<string>) { setAvoid(v); await setMeta({ rechazos: [...v] }); }
   async function reject(base: string) {
@@ -156,6 +186,13 @@ export default function Home() {
         <section className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-linea bg-carta p-4">
           <p className="mr-auto max-w-xl text-sm">Tus prendas están solo en este equipo. Guarda una copia para no perderlas.</p>
           <button className="btn" onClick={() => exportAll()}><Download size={16} />Guardar copia</button>
+        </section>
+      )}
+
+      {erasing && (
+        <section role="status" className="mb-5 flex items-center gap-3 rounded-2xl border border-linea bg-carta p-4">
+          <p className="mr-auto text-sm">Quitando el fondo: {erasing.n} de {erasing.total}. Puedes seguir usando la app.</p>
+          <button className="btn2" onClick={() => { stopErasing.current = true; }}>Detener</button>
         </section>
       )}
 
@@ -231,7 +268,9 @@ export default function Home() {
           <div className="rounded-3xl border border-linea bg-carta p-3 shadow-lg">
             <div className="mb-2 flex items-center gap-4 px-1 text-sm"><p className="mr-auto">{picked.size ? `${picked.size} ${picked.size === 1 ? "elegida" : "elegidas"}` : "Toca las prendas que quieras"}</p>
               <button className="underline underline-offset-4" onClick={() => setPicked(new Set(shown.map((i) => i.id)))}>Todas</button><button className="underline underline-offset-4" onClick={stopPicking}>Cancelar</button></div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <button className="btn2" disabled={!picked.size || !!erasing} onClick={eraseMany}><Eraser size={16} />Quitar fondo</button>
+              <select aria-label="Cambiar el tipo" className="campo !rounded-full !py-2 text-sm" disabled={!picked.size} value="" onChange={(e) => { const c = e.target.value as Category; patch({ category: c, warmth: defaultWarmth(c) }, `Ahora son: ${c}`); }}><option value="" disabled>Cambiar tipo</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
               <button className="btn2" disabled={!picked.size} onClick={() => patch({ washing: true }, "Marcadas en lavado")}><WashingMachine size={16} />A lavar</button>
               <button className="btn2" disabled={!picked.size} onClick={() => patch({ washing: false }, "Listas para usar")}><Shirt size={16} />Limpias</button>
               <button className="btn2" disabled={!picked.size} onClick={() => patch({ favorite: true }, "Agregadas a favoritas")}><Heart size={16} />Favoritas</button>
@@ -254,7 +293,7 @@ export default function Home() {
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
       {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={(ok) => { setConnecting(false); setLinked(false); refresh(); setNote(ok ? "Listo: tu ropa se guarda en la nube" : "Clave correcta, pero falta subir tu ropa"); }} />}
       {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}
-      <div role="status" className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${picked && tab === "prendas" ? "bottom-56 sm:bottom-36" : "bottom-20 sm:bottom-5"}`}>{noteState && <p className="flex items-center gap-4 rounded-full bg-[#2b2925] px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
+      <div role="status" className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${picked && tab === "prendas" ? "bottom-68 sm:bottom-48" : "bottom-20 sm:bottom-5"}`}>{noteState && <p className="flex items-center gap-4 rounded-full bg-[#2b2925] px-5 py-2.5 text-sm text-white shadow-lg">{noteState.text}{noteState.undo && <button className="pointer-events-auto font-semibold underline underline-offset-4" onClick={() => noteState.undo?.()}>Deshacer</button>}</p>}</div>
     </div>
   );
 }

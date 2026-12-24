@@ -68,6 +68,15 @@ export async function remove(s: S, id: string) {
 // --- Para lib/nube.ts ---
 export const meta = <T>(k: string) => read<T | undefined>("meta", (o) => o.get(k));
 export const setMeta = (v: Record<string, unknown>) => run(["meta"], "readwrite", (t) => { for (const [k, x] of Object.entries(v)) t.objectStore("meta").put(x, k); });
+/** Foto de antes de quitarle el fondo. Queda solo en este equipo, para poder volver a ella. */
+export interface Original { photo: Blob; color: string }
+export const leerOriginal = (id: string) => meta<Original>(`original:${id}`);
+export const guardarOriginal = (id: string, o: Original | null) => run(["meta"], "readwrite", (t) => { const m = t.objectStore("meta"); if (o) m.put(o, `original:${id}`); else m.delete(`original:${id}`); });
+/** Al abrir: suelta las originales de prendas que ya no están. */
+export const limpiarOriginales = () => run(["items", "meta"], "readwrite", (t) => {
+  const g = t.objectStore("items").getAllKeys(), m = t.objectStore("meta"), k = m.getAllKeys();
+  k.onsuccess = () => { const hay = new Set(g.result); for (const x of k.result) if (typeof x === "string" && x.startsWith("original:") && !hay.has(x.slice(9))) m.delete(x); };
+});
 export const pendientes = () => read<Pendiente[]>("cola", (o) => o.getAll());
 export const uno = (s: S, id: string) => read<((Item | Outfit) & Marca) | undefined>(s, (o) => o.get(id));
 

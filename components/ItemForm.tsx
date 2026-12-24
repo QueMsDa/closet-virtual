@@ -1,16 +1,17 @@
 "use client";
 import { Camera, Eraser, RotateCw, Sparkles, Undo2, Trash2, WashingMachine } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { nuevoId } from "@/lib/id";
 import { COLOR_NAMES } from "@/lib/colors";
 import { processPhoto, removeBackground, rotate } from "@/lib/photo";
+import { leerOriginal, type Original } from "@/lib/store";
 import { autoName, CATEGORIES, defaultWarmth, OCCASIONS, type Category, type Item, type Occasion, type Warmth } from "@/lib/types";
 import Modal from "./Modal";
 import Photo from "./Photo";
 
 const WARMTH: [Warmth, string][] = [[1, "Fresca"], [2, "Intermedia"], [3, "Abrigada"]];
 
-interface Props { item: Item | null; onClose: () => void; onSave: (i: Item) => Promise<void>; onDelete: (id: string) => Promise<void>; onMany: (f: File[]) => void; onCombine: (i: Item) => void; onWash: (i: Item) => void }
+interface Props { item: Item | null; onClose: () => void; onSave: (i: Item, original: Original | null) => Promise<void>; onDelete: (id: string) => Promise<void>; onMany: (f: File[]) => void; onCombine: (i: Item) => void; onWash: (i: Item) => void }
 
 export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCombine, onWash }: Props) {
   const [photo, setPhoto] = useState<Blob | null>(item?.photo ?? null);
@@ -24,7 +25,11 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
   const [busy, setBusy] = useState(false);
   const [erasing, setErasing] = useState(false);
   const turnOf = useRef(0); // descarta el resultado si la foto cambió mientras tanto
+  const typeChosen = useRef(!!item); // no cambia el tipo que ya eligió la persona
   const [confirm, setConfirm] = useState(false);
+
+  const id = item?.id;
+  useEffect(() => { if (id) leerOriginal(id).then((o) => { if (o && !turnOf.current) setOriginal(o); }, () => {}); }, [id]);
 
   async function choose(f?: File) {
     if (!f) return;
@@ -44,17 +49,19 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
     const r = await removeBackground(from.photo).catch(() => null);
     if (n !== turnOf.current) return;
     setErasing(false);
-    if (r) { setOriginal(from); setPhoto(r.photo); setColor((c) => (c === from.color ? r.color : c)); }
+    if (r) { setOriginal(from); setPhoto(r.photo); setColor((c) => (c === from.color ? r.color : c)); if (r.category && !typeChosen.current) { setCategory(r.category); setWarmth(defaultWarmth(r.category)); } }
     else if (!auto) setError("No se distingue bien la prenda. Prueba con más luz y con la prenda sola en la foto.");
   }
   async function turn() {
     if (!photo) return;
+    turnOf.current++;
     setBusy(true);
     try { setPhoto(await rotate(photo)); if (original) setOriginal({ ...original, photo: await rotate(original.photo) }); } catch { setError("No se pudo girar la foto"); }
     setBusy(false);
   }
   async function erase() {
     if (!photo) return;
+    turnOf.current++;
     if (original) { setPhoto(original.photo); setColor(original.color); return setOriginal(null); }
     await clean({ photo, color }, false);
   }
@@ -67,7 +74,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
       await onSave({
         id: item?.id ?? nuevoId(), name: name.trim() || autoName(category, color), category, color, warmth, occasions, photo,
         favorite: item?.favorite ?? false, washing: item?.washing ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, usos: item?.usos, createdAt: item?.createdAt ?? Date.now(),
-      });
+      }, original);
     } catch { setError("No se pudo guardar. Puede que el dispositivo no tenga espacio."); setBusy(false); }
   }
 
@@ -90,7 +97,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="block text-sm font-medium">Tipo
-            <select className="campo mt-1 font-normal" value={category} onChange={(e) => { const c = e.target.value as Category; setCategory(c); setWarmth(defaultWarmth(c)); }}>
+            <select className="campo mt-1 font-normal" value={category} onChange={(e) => { const c = e.target.value as Category; typeChosen.current = true; setCategory(c); setWarmth(defaultWarmth(c)); }}>
               {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
             </select>
           </label>

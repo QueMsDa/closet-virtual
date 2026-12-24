@@ -1,6 +1,8 @@
 import { nearestColor } from "./colors";
-import { ampliar, detectar, limpiar } from "./detector";
+import { ampliar, detectar, LADO, limpiar } from "./detector";
 import { backgroundMask } from "./fondo";
+import { adivinarTipo } from "./tipo";
+import type { Category } from "./types";
 
 const SIZE = 900;
 
@@ -43,26 +45,27 @@ export async function processPhoto(file: File): Promise<{ photo: Blob; color: st
  * Qué tan "prenda" es cada punto de la foto. El detector reconoce la prenda sobre cualquier fondo; si el
  * fondo es liso y ambos coinciden, se usa el recorte por color, que sigue mejor el borde.
  */
-async function silueta(c: HTMLCanvasElement, px: Uint8ClampedArray, w: number, h: number): Promise<Float32Array | null> {
+async function silueta(c: HTMLCanvasElement, px: Uint8ClampedArray, w: number, h: number): Promise<{ mask: Float32Array | null; category: Category | null }> {
   const liso = backgroundMask(px, w, h), cruda = await detectar(c), limpia = cruda && limpiar(cruda);
   const forma = limpia && ampliar(limpia, w, h);
-  if (!liso) return forma;
+  const category = limpia && adivinarTipo(limpia, w, h, LADO);
+  if (!liso) return { mask: forma, category };
   if (forma) {
     let ambos = 0, alguno = 0;
     for (let i = 0; i < forma.length; i++) { const a = forma[i] > 0.5, b = !liso[i]; if (a && b) ambos++; if (a || b) alguno++; }
-    if (ambos / alguno < 0.97) return forma;
-    return forma.map((v, i) => (v > 0 && !liso[i] ? 1 : 0)); // lo que está lejos de la prenda se descarta
+    if (ambos / alguno < 0.97) return { mask: forma, category };
+    return { mask: forma.map((v, i) => (v > 0 && !liso[i] ? 1 : 0)), category }; // lo que está lejos de la prenda se descarta
   }
-  return Float32Array.from(liso, (v) => 1 - v);
+  return { mask: Float32Array.from(liso, (v) => 1 - v), category };
 }
 
 /** Deja la prenda sobre blanco y centrada. Devuelve null si no se distingue la prenda. */
-export async function removeBackground(photo: Blob): Promise<{ photo: Blob; color: string } | null> {
+export async function removeBackground(photo: Blob): Promise<{ photo: Blob; color: string; category: Category | null } | null> {
   const bmp = await createImageBitmap(photo), w = bmp.width, h = bmp.height;
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const x = c.getContext("2d", { willReadFrequently: true })!;
   x.drawImage(bmp, 0, 0); bmp.close();
-  const img = x.getImageData(0, 0, w, h), px = img.data, mask = await silueta(c, px, w, h);
+  const img = x.getImageData(0, 0, w, h), px = img.data, { mask, category } = await silueta(c, px, w, h);
   if (!mask) return null;
   const votes: Record<string, number> = {};
   let x0 = w, x1 = 0, y0 = h, y1 = 0;
@@ -86,7 +89,16 @@ export async function removeBackground(photo: Blob): Promise<{ photo: Blob; colo
   y.fillStyle = "#fff"; y.fillRect(0, 0, o.width, o.height);
   y.drawImage(c, x0, y0, cw, ch, Math.round((o.width - cw) / 2), Math.round((o.height - ch) / 2), cw, ch);
   const out = await new Promise<Blob | null>((ok) => o.toBlob(ok, "image/jpeg", 0.88));
-  return out && { photo: out, color: Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Gris" };
+  return out && { photo: out, color: Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Gris", category };
+}
+
+/** ¿La foto ya está sobre blanco? Sirve para no recortarla otra vez. */
+export async function onWhite(photo: Blob): Promise<boolean> {
+  const bmp = await createImageBitmap(photo), n = 60, c = document.createElement("canvas"); c.width = c.height = n;
+  const x = c.getContext("2d")!; x.drawImage(bmp, 0, 0, n, n); bmp.close();
+  const px = x.getImageData(0, 0, n, n).data;
+  for (let i = 0; i < n * n; i++) { const a = i % n, b = (i / n) | 0; if ((a === 0 || b === 0 || a === n - 1 || b === n - 1) && Math.min(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]) < 250) return false; }
+  return true;
 }
 
 export async function rotate(photo: Blob): Promise<Blob> {
