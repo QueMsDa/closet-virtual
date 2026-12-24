@@ -47,8 +47,8 @@ export default function ItemForm({ item, onClose, onSave, onDelete }: Props) {
     <Modal title={item ? "Editar prenda" : "Agregar prenda"} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <label className="flex h-52 w-full cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed border-linea bg-white text-sm text-suave focus-within:border-pino2 hover:border-pino2">
-          {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />Elige o toma una foto</>}
-          <input type="file" accept="image/*" className="sr-only" onChange={(e) => choose(e.target.files?.[0])} />
+          {photo ? <Photo blob={photo} alt="Foto elegida" className="h-full w-full !object-contain" /> : <><Camera size={30} />{busy ? "Preparando la foto…" : "Elige o toma una foto"}</>}
+          <input type="file" accept="image/*,.heic,.heif" className="sr-only" onChange={(e) => choose(e.target.files?.[0])} />
         </label>
         <label className="block text-sm font-medium">Nombre (opcional)
           <input className="campo mt-1 font-normal" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Ej.: camisa celeste de lino" />

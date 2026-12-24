@@ -1,10 +1,28 @@
 import { nearestColor } from "./colors";
 
+const SIZE = 900;
+
+async function isHeic(f: File) {
+  const h = new TextDecoder("latin1").decode(await f.slice(4, 12).arrayBuffer());
+  return /^ftyp(hei|hev|mif1|msf1)/.test(h);
+}
+
+async function decode(file: File): Promise<ImageBitmap> {
+  // Reducir al decodificar evita trabar el equipo con fotos enormes.
+  const options: ImageBitmapOptions | undefined = file.size > 12_000_000 ? { resizeWidth: SIZE, resizeQuality: "medium" } : undefined;
+  try { return await createImageBitmap(file, options); } catch (e) {
+    if (!(await isHeic(file))) throw e;
+    // Formato de celular (HEIC/HEIF): el conversor va incluido, funciona sin internet.
+    const { heicTo } = await import("heic-to");
+    return createImageBitmap(await heicTo({ blob: file, type: "image/jpeg", quality: 0.9 }));
+  }
+}
+
 /** Reduce la foto (para que entren miles) y detecta el color del centro. */
 export async function processPhoto(file: File): Promise<{ photo: Blob; color: string }> {
   let bmp: ImageBitmap;
-  try { bmp = await createImageBitmap(file); } catch { throw new Error("No se pudo leer esa imagen. Prueba con JPG o PNG."); }
-  const k = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+  try { bmp = await decode(file); } catch { throw new Error("No se pudo leer esa imagen. Prueba con una foto JPG, PNG o HEIC."); }
+  const k = Math.min(1, SIZE / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
   const x = c.getContext("2d")!;
