@@ -1,7 +1,8 @@
 import { harmony } from "./colors.ts";
+import { itemBonus, lookBonus, styleReason, wearTip, type Look } from "./style.ts";
 import type { DayWeather, Item, Occasion } from "./types.ts";
 
-export interface Suggestion { items: Item[]; score: number; reasons: string[]; /** Lo principal del conjunto (arriba y abajo, o vestido): es lo que se descarta con "No me gusta". */ base: string }
+export interface Suggestion { items: Item[]; score: number; reasons: string[]; /** Cómo llevarlo. */ tip?: string; /** Lo principal del conjunto (arriba y abajo, o vestido): es lo que se descarta con "No me gusta". */ base: string }
 
 export const baseKey = (ids: string[]) => [...ids].sort().join("+");
 
@@ -30,7 +31,7 @@ function itemScore(i: Item, need: number, occasion: Occasion, now: number): numb
   return s;
 }
 
-export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Date.now(), count = 3, fixedId?: string, avoid?: ReadonlySet<string>): { suggestions: Suggestion[]; missing: string[] } {
+export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Date.now(), count = 3, fixedId?: string, avoid?: ReadonlySet<string>, look?: Look): { suggestions: Suggestion[]; missing: string[] } {
   // Prenda fija: ocupa su lugar en todos los conjuntos. Un buzo va como capa si hay algo para llevar debajo.
   const fixed = all.find((i) => i.id === fixedId);
   all = all.filter((i) => !i.washing || i === fixed);
@@ -42,8 +43,8 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
   const need = neededWarmth(w), layer = needsLayer(w) || (!!fixed && slot(fixed) === "capa");
   const pick = (cats: string[], n: number) =>
     all.filter((i) => cats.includes(i.category))
-      .map((i) => ({ i, s: itemScore(i, need, occasion, now) }))
-      .sort((a, b) => b.s - a.s).slice(0, n);
+      .map((i) => ({ i, s: itemScore(i, need, occasion, now), extra: itemBonus(i, look) }))
+      .sort((a, b) => b.s + b.extra - a.s - a.extra).slice(0, n);
 
   const tops = pick(TOPS, 8), sweaters = pick(["Buzos"], 4), bottoms = pick(need === 3 && all.some((i) => i.category === "Pantalones") ? ["Pantalones"] : BOTTOMS, 8), dresses = pick(["Vestidos"], 4);
   const shoes = pick(["Zapatos"], 4), coats = pick(["Abrigos"], 4), extras = pick(["Accesorios"], 1);
@@ -76,7 +77,7 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
     let h = 0, n = 0;
     for (let a = 0; a < ps.length; a++) for (let b = a + 1; b < ps.length; b++) { h += harmony(ps[a].i.color, ps[b].i.color); n++; }
     const color = n ? h / n : 0.7;
-    const score = ps.reduce((x, p) => x + p.s, 0) / ps.length + color * 3;
+    const score = ps.reduce((x, p) => x + p.s, 0) / ps.length + color * 3 + lookBonus(ps.map((p) => p.i), look);
     const reasons: string[] = [];
     if (layer && l) reasons.push(w.rain >= 60 ? "Lleva abrigo: hay probabilidad de lluvia" : "Con abrigo para las horas frías");
     if (need === 1) reasons.push("Prendas frescas para el calor");
@@ -96,18 +97,23 @@ export function suggest(all: Item[], w: DayWeather, occasion: Occasion, now = Da
     if (out.every((o) => o.items.filter((i) => c.items.includes(i)).length <= maxShared)) out.push(c);
   }
   const extra = extras[0];
-  if (extra && (extra.s > 2 || extra.i === fixed)) for (const s of out) s.items = [...s.items, extra.i];
+  // El accesorio se suma solo si no rompe el estilo del conjunto.
+  if (extra) for (const s of out) { const all = [...s.items, extra.i]; if (extra.i === fixed || (extra.s > 2 && lookBonus(all, look) >= lookBonus(s.items, look) - 0.4)) s.items = all; }
+  if (look) for (const s of out) {
+    const r = styleReason(s.items, look); if (r) s.reasons = [r, ...s.reasons];
+    s.tip = wearTip(s.items, look.style, w.rain) ?? undefined;
+  }
   return { suggestions: out, missing };
 }
 
 /** Un conjunto por día, sin repetir combinación y dejando descansar lo ya usado en la semana. */
-export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now(), avoid?: ReadonlySet<string>): (Suggestion | null)[] {
+export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now(), avoid?: ReadonlySet<string>, look?: Look): (Suggestion | null)[] {
   let items = all;
   const used = new Set<string>();
   const key = (s: Suggestion) => s.items.map((i) => i.id).sort().join();
   return days.map((d, n) => {
     const t = now + n * DAY;
-    const { suggestions } = suggest(items, d, occasion, t, 20, undefined, avoid);
+    const { suggestions } = suggest(items, d, occasion, t, 20, undefined, avoid, look);
     const s = suggestions.find((x) => !used.has(key(x))) ?? suggestions[0];
     if (!s) return null;
     used.add(key(s));
@@ -120,7 +126,7 @@ export function planWeek(all: Item[], days: DayWeather[], occasion: Occasion, no
 }
 
 /** Maleta: un conjunto por día llevando poco. Repite pantalón, zapatos y abrigo; cambia la parte de arriba. */
-export function planTrip(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now(), avoid?: ReadonlySet<string>): { plan: (Item[] | null)[]; pack: Item[] } {
+export function planTrip(all: Item[], days: DayWeather[], occasion: Occasion, now = Date.now(), avoid?: ReadonlySet<string>, look?: Look): { plan: (Item[] | null)[]; pack: Item[] } {
   const pack: Item[] = [], tops = new Map<Item, number>();
   const isTop = (i: Item) => TOPS.includes(i.category) || i.category === "Vestidos";
   // En la maleta no importa qué se usó ayer en casa.
@@ -128,7 +134,7 @@ export function planTrip(all: Item[], days: DayWeather[], occasion: Occasion, no
   const real = new Map(all.map((i) => [i.id, i]));
   const plan = days.map((d) => {
     let best: Item[] | null = null, top = -Infinity;
-    for (const s of suggest(rested, d, occasion, now, 60, undefined, avoid).suggestions) {
+    for (const s of suggest(rested, d, occasion, now, 60, undefined, avoid, look).suggestions) {
       const items = s.items.map((i) => real.get(i.id)!);
       const v = s.score - items.reduce((n, i) => n + (pack.includes(i) ? 0 : isTop(i) ? 0.3 : 0.9) + (tops.get(i) ?? 0) * 1.2, 0);
       if (v > top) { top = v; best = items; }

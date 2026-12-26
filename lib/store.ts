@@ -99,8 +99,26 @@ export async function recibirAvatar(n: Avatar & { en: number }) {
   });
   oyentesAvatar.forEach((f) => f(queda));
 }
-export const leerAjustes = () => meta<Record<string, Ajuste>>("ajustes");
-export const guardarAjustes = (a: Record<string, Ajuste>) => setMeta({ ajustes: a });
+/** Ajustes a mano que todavía no se escriben: las barras cambian muchas veces seguidas. */
+const ajustes = new Map<string, Ajuste | null>();
+let esperaAjuste: ReturnType<typeof setTimeout> | undefined;
+export function guardarAjuste(id: string, a: Ajuste | null) { ajustes.set(id, a); clearTimeout(esperaAjuste); esperaAjuste = setTimeout(() => { terminarAjustes().catch(() => {}); }, 900); }
+/** Escribe lo pendiente en cada prenda, sobre su versión más reciente. */
+export async function terminarAjustes() {
+  clearTimeout(esperaAjuste);
+  if (!ajustes.size) return;
+  const v = [...ajustes];
+  await run(["items", "cola"], "readwrite", (t) => { for (const [id, ajuste] of v) { const g = t.objectStore("items").get(id); g.onsuccess = () => { if (g.result) escribir(t, "items", [{ ...g.result, ajuste }]); }; } });
+  for (const [id, a] of v) if (ajustes.get(id) === a) ajustes.delete(id);
+  avisar();
+}
+export async function leerAjustes(): Promise<Record<string, Ajuste>> {
+  const items = await all<Item>("items"), r: Record<string, Ajuste> = {}, viejos = await meta<Record<string, Ajuste> | null>("ajustes");
+  // Antes se guardaban aparte, solo en este equipo: pasan a su prenda una sola vez.
+  if (viejos) { for (const i of items) if (viejos[i.id] && i.ajuste === undefined) ajustes.set(i.id, viejos[i.id]); await terminarAjustes(); await setMeta({ ajustes: null }); for (const i of items) if (viejos[i.id] && i.ajuste === undefined) i.ajuste = viejos[i.id]; }
+  for (const i of items) { const a = ajustes.has(i.id) ? ajustes.get(i.id) : i.ajuste; if (a) r[i.id] = a; }
+  return r;
+}
 /** Foto de antes de quitarle el fondo. Queda solo en este equipo, para poder volver a ella. */
 export interface Original { photo: Blob; color: string }
 export const leerOriginal = (id: string) => meta<Original>(`original:${id}`);

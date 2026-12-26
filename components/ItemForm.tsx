@@ -72,6 +72,7 @@ export default function ItemForm({ item, onClose, onSave, onDelete, onMany, onCo
     setBusy(true); setError("");
     try {
       await onSave({
+        ...item, // conserva lo que no se edita aquí, como el ajuste del avatar
         id: item?.id ?? nuevoId(), name: name.trim() || autoName(category, color), category, color, warmth, occasions, photo,
         favorite: item?.favorite ?? false, washing: item?.washing ?? false, worn: item?.worn ?? 0, lastWorn: item?.lastWorn ?? null, usos: item?.usos, createdAt: item?.createdAt ?? Date.now(),
       }, original);

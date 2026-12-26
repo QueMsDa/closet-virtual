@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import type { Look } from "@/lib/style";
 import { planTrip } from "@/lib/suggest";
 import { OCCASIONS, type DayWeather, type Item, type Occasion } from "@/lib/types";
 import { forecast, searchPlace } from "@/lib/weather";
@@ -11,7 +12,7 @@ const KEY = "maleta", HORIZON = 15;
 const iso = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };
 const load = (): Saved | null => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { return null; } };
 
-export default function Trip({ items, avoid, onClose }: { items: Item[]; avoid: ReadonlySet<string>; onClose: () => void }) {
+export default function Trip({ items, avoid, look, onClose }: { items: Item[]; avoid: ReadonlySet<string>; look: Look; onClose: () => void }) {
   const [trip, setTrip] = useState<Saved | null>(load);
   const [city, setCity] = useState("");
   const [start, setStart] = useState(() => iso(1));
@@ -33,7 +34,7 @@ export default function Trip({ items, avoid, onClose }: { items: Item[]; avoid: 
       else {
         const f = await forecast(p, HORIZON + 1), from = f.dates.indexOf(start);
         const days = from < 0 ? [] : f.days.slice(from, from + length);
-        const { plan, pack } = planTrip(items, days, occasion, undefined, avoid);
+        const { plan, pack } = planTrip(items, days, occasion, undefined, avoid, look);
         if (days.length < length) setError("El pronóstico solo llega a 15 días. Elige fechas más cercanas o menos días.");
         else if (!pack.length) setError("Faltan prendas para armar conjuntos: agrega al menos una de arriba y una de abajo.");
         else store({ place: p.name, start, days, plan: plan.map((x) => (x ?? []).map((i) => i.id)), pack: pack.map((i) => i.id), done: [] });

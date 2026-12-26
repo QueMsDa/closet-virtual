@@ -1,6 +1,7 @@
 "use client";
-import { Check, CloudRain, Luggage, MapPin, RefreshCw, Save, Thermometer, ThumbsDown, UserRound, WifiOff, X } from "lucide-react";
+import { Check, CloudRain, Luggage, MapPin, RefreshCw, Save, Sparkles, Thermometer, ThumbsDown, UserRound, WifiOff, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ENOUGH, STYLE_INFO, STYLES, styleMatch, type Look, type Style } from "@/lib/style";
 import { planWeek, suggest } from "@/lib/suggest";
 import { OCCASIONS, type DayWeather, type Item, type Occasion } from "@/lib/types";
 import { fetchWeather, getPlace, savedDay, searchPlace } from "@/lib/weather";
@@ -9,9 +10,9 @@ import Trip from "./Trip";
 
 const MANUAL: Record<string, DayWeather> = { Calor: { min: 17, max: 27, rain: 0 }, Templado: { min: 12, max: 20, rain: 10 }, Frío: { min: 3, max: 12, rain: 20 }, Lluvia: { min: 8, max: 16, rain: 90 } };
 
-interface Props { items: Item[]; pinned: string | null; avoid: ReadonlySet<string>; onReject: (base: string) => void; onForgive: () => void; onUnpin: () => void; onWear: (ids: string[]) => Promise<void>; onSave: (items: Item[]) => Promise<void>; onTry: (items: Item[]) => void }
+interface Props { items: Item[]; pinned: string | null; avoid: ReadonlySet<string>; look: Look; onStyle: (s: Style) => void; onReject: (base: string) => void; onForgive: () => void; onUnpin: () => void; onWear: (ids: string[]) => Promise<void>; onSave: (items: Item[]) => Promise<void>; onTry: (items: Item[]) => void }
 
-export default function Suggestions({ items, pinned, avoid, onReject, onForgive, onUnpin, onWear, onSave, onTry }: Props) {
+export default function Suggestions({ items, pinned, avoid, look, onStyle, onReject, onForgive, onUnpin, onWear, onSave, onTry }: Props) {
   const [offset, setOffset] = useState(0);
   const [manual, setManual] = useState<string | null>(null);
   const [occasion, setOccasion] = useState<Occasion>("Casual");
@@ -39,14 +40,17 @@ export default function Suggestions({ items, pinned, avoid, onReject, onForgive,
   const result = useMemo(() => {
     if (!key) return null;
     const [min, max, rain] = key.split("/").map(Number);
-    return suggest(items, { min, max, rain }, occasion, now, 12, pinned ?? undefined, avoid);
-  }, [items, key, occasion, now, pinned, avoid]);
+    return suggest(items, { min, max, rain }, occasion, now, 12, pinned ?? undefined, avoid, look);
+  }, [items, key, occasion, now, pinned, avoid, look]);
   const fixed = items.find((i) => i.id === pinned);
   const showWeek = week && !manual && !fixed;
   const forecast = showWeek && status !== "cargando" ? [0, 1, 2, 3, 4, 5, 6].flatMap((n) => { const d = savedDay(n)?.day; return d ? [{ n, d }] : []; }) : [];
-  const plan = planWeek(items, forecast.map((f) => f.d), occasion, now, avoid);
+  const plan = planWeek(items, forecast.map((f) => f.d), occasion, now, avoid, look);
   const list = result?.suggestions ?? [];
   const page = list.length ? Array.from({ length: Math.min(3, list.length) }, (_, i) => list[(skip + i) % list.length]) : [];
+
+  const shown = showWeek ? plan.flatMap((s) => s ?? []) : page;
+  const short = look.style !== "A mi gusto" && shown.length > 0 && !shown.some((s) => styleMatch(s.items, look.style) >= ENOUGH);
 
   function changeCity(e: React.FormEvent) {
     e.preventDefault();
@@ -65,7 +69,7 @@ export default function Suggestions({ items, pinned, avoid, onReject, onForgive,
 
   return (
     <div className="space-y-5">
-      {trip && <Trip items={items} avoid={avoid} onClose={() => setTrip(false)} />}
+      {trip && <Trip items={items} avoid={avoid} look={look} onClose={() => setTrip(false)} />}
       <section className="rounded-3xl bg-pino p-5 text-white sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -100,6 +104,14 @@ export default function Suggestions({ items, pinned, avoid, onReject, onForgive,
         </div>
       </div>
 
+      <section aria-labelledby="estilo">
+        <h2 id="estilo" className="mb-2 flex items-center gap-1.5 text-sm font-medium"><Sparkles size={16} className="text-marca" />Mi estilo</h2>
+        <div className="flex flex-wrap gap-2" role="group" aria-labelledby="estilo">
+          {STYLES.map((s) => <button key={s} className="chip" aria-pressed={look.style === s} onClick={() => { onStyle(s); setSkip(0); }}>{s}</button>)}
+        </div>
+        <p className="mt-2 text-sm text-suave">{STYLE_INFO[look.style].about}{look.style === "A mi gusto" && look.taste.sure < 0.5 && " Todavía te conozco poco: marca favoritas y toca «Me lo pongo»."}</p>
+      </section>
+
       {fixed && (
         <div className="flex items-center gap-3 rounded-2xl border border-linea bg-carta p-2 pr-3">
           <Photo blob={fixed.photo} alt="" className="size-12 rounded-xl" />
@@ -109,6 +121,8 @@ export default function Suggestions({ items, pinned, avoid, onReject, onForgive,
       )}
 
       {result && result.missing.length > 0 && <p className="rounded-2xl border border-linea bg-carta p-4 text-sm">{list.length ? "Para mejores conjuntos te falta agregar " : "Para poder sugerirte un conjunto, agrega "}{result.missing.join(", ")}.</p>}
+
+      {short && <p className="rounded-2xl border border-linea bg-carta p-4 text-sm">Con la ropa disponible esto es lo más cercano a {look.style.toLowerCase()}. {STYLE_INFO[look.style].need}</p>}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {showWeek ? forecast.map(({ n, d }, i) => {
@@ -122,7 +136,7 @@ export default function Suggestions({ items, pinned, avoid, onReject, onForgive,
   );
 }
 
-function Card({ s, title, detail, onWear, onSave, onReject, onTry }: { onTry: Props["onTry"]; s: { items: Item[]; reasons: string[]; base: string }; onReject: Props["onReject"]; title?: string; detail?: string; onWear?: Props["onWear"]; onSave: Props["onSave"] }) {
+function Card({ s, title, detail, onWear, onSave, onReject, onTry }: { onTry: Props["onTry"]; s: { items: Item[]; reasons: string[]; tip?: string; base: string }; onReject: Props["onReject"]; title?: string; detail?: string; onWear?: Props["onWear"]; onSave: Props["onSave"] }) {
   const [saved, setSaved] = useState(false);
   return (
     <article className="flex flex-col rounded-3xl border border-linea bg-carta p-4">
@@ -136,6 +150,7 @@ function Card({ s, title, detail, onWear, onSave, onReject, onTry }: { onTry: Pr
         ))}
       </div>
       <ul className="my-3 space-y-1 text-sm">{s.reasons.map((r) => <li key={r} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-marca" />{r}</li>)}</ul>
+      {s.tip && <p className="mb-3 flex gap-2 rounded-xl bg-lino p-3 text-sm"><Sparkles size={16} className="mt-0.5 shrink-0 text-marca" />{s.tip}</p>}
       <button className="btn2 mt-auto mb-2 w-full" onClick={() => onTry(s.items)}><UserRound size={16} />Ver en mí</button>
       <div className="flex flex-wrap gap-2">
         {onWear && <button className="btn flex-1" onClick={() => onWear(s.items.map((i) => i.id))}>Me lo pongo</button>}

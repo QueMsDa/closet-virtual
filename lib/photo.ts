@@ -1,7 +1,7 @@
 import { nearestColor } from "./colors";
 import type { Recorte } from "./avatar";
 import { ampliar, detectar, LADO, limpiar } from "./detector";
-import { backgroundMask, cleanEdge, dropSpecks } from "./fondo";
+import { backgroundMask, cleanEdge, despill, dropSpecks } from "./fondo";
 import { adivinarTipo, enderezarPantalon, girar } from "./tipo";
 import type { Category } from "./types";
 
@@ -77,6 +77,7 @@ export async function removeBackground(photo: Blob): Promise<{ photo: Blob; colo
   x.drawImage(bmp, 0, 0); bmp.close();
   const img = x.getImageData(0, 0, w, h), px = img.data, { mask, category, turns } = await silueta(c, px, w, h);
   if (!mask) return null;
+  dropSpecks(mask, w); despill(px, mask, w, h);
   const votes: Record<string, number> = {};
   let x0 = w, x1 = 0, y0 = h, y1 = 0;
   for (let i = 0; i < mask.length; i++) {
@@ -132,11 +133,12 @@ export function whiteAround(px: Uint8ClampedArray, w: number, h: number): Uint8A
   return zone;
 }
 
-const cuts = new WeakMap<Blob, Promise<Recorte | null>>();
+const cuts = new Map<string, Promise<Recorte | null>>();
 /** La prenda sola, con fondo transparente y sin márgenes, para ponérsela al avatar. */
-export function cutout(photo: Blob): Promise<Recorte | null> {
-  let p = cuts.get(photo);
-  if (!p) cuts.set(photo, (p = cut(photo).catch(() => null)));
+export function cutout(photo: Blob, id: string): Promise<Recorte | null> {
+  // Al recargar la lista la foto es otro objeto con el mismo contenido: se reconoce por la prenda y su tamaño.
+  const key = `${id}:${photo.size}`; let p = cuts.get(key);
+  if (!p) { cuts.set(key, (p = cut(photo).catch(() => null))); if (cuts.size > 30) cuts.delete(cuts.keys().next().value!); }
   return p;
 }
 async function cut(photo: Blob, trim = true): Promise<Recorte | null> {
@@ -156,7 +158,7 @@ async function cut(photo: Blob, trim = true): Promise<Recorte | null> {
     for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; mask[i] = (raw[i - w - 1] + raw[i - w] + raw[i - w + 1] + raw[i - 1] + raw[i] + raw[i + 1] + raw[i + w - 1] + raw[i + w] + raw[i + w + 1]) / 9; }
   } else mask = (await silueta(c, px, w, h)).mask;
   if (!mask) return null;
-  dropSpecks(mask, w);
+  if (trim) { dropSpecks(mask, w); despill(px, mask, w, h); }
   let x0 = w, x1 = -1, y0 = h, y1 = -1;
   for (let i = 0; i < mask.length; i++) { px[i * 4 + 3] = Math.round(mask[i] * 255); if (mask[i] > 0.5) { const a = i % w, b = (i / w) | 0; x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); } }
   if (x1 < x0) return null;

@@ -1,6 +1,6 @@
 "use client";
 import { ChartNoAxesColumn, CheckCheck, Cloud as CloudIcon, CloudOff, CloudSun, Download, Heart, KeyRound, Eraser, Pencil, Plus, Search, Send, Shirt, Trash2, Upload, UserRound, WashingMachine, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { nuevoId } from "@/lib/id";
 import AvatarView from "@/components/AvatarView";
 import BulkForm from "@/components/BulkForm";
@@ -12,7 +12,8 @@ import Suggestions from "@/components/Suggestions";
 import Summary from "@/components/Summary";
 import { iniciarNube, leerDetalle, leerEstado, oirEstado, sincronizar, type Estado } from "@/lib/nube";
 import { onWhite, removeBackground } from "@/lib/photo";
-import { all, backup, guardarOriginal, limpiarOriginales, meta, put, remove, restore, setMeta, uno, type Original } from "@/lib/store";
+import { all, backup, guardarOriginal, limpiarOriginales, meta, put, remove, restore, setMeta, terminarAjustes, uno, type Original } from "@/lib/store";
+import { isStyle, learnTaste, type Look, type Style } from "@/lib/style";
 import { CATEGORIES, defaultWarmth, type Category, type Item, type Outfit } from "@/lib/types";
 import { wearToday } from "@/lib/uso";
 
@@ -40,6 +41,8 @@ export default function Home() {
   const [erasing, setErasing] = useState<{ n: number; total: number } | null>(null);
   const stopErasing = useRef(false);
   const [avoid, setAvoid] = useState<ReadonlySet<string>>(new Set());
+  const [style, setStyle] = useState<Style>("A mi gusto");
+  const look = useMemo<Look>(() => ({ style, taste: learnTaste(items ?? [], outfits) }), [style, items, outfits]);
   const [noteState, setNoteState] = useState<Note | null>(null);
   const setNote = useCallback((text: string, undo?: Note["undo"]) => setNoteState({ text, undo }), []);
   const [many, setMany] = useState<File[] | null>(null);
@@ -70,7 +73,7 @@ export default function Home() {
     window.addEventListener("beforeinstallprompt", h);
     return () => window.removeEventListener("beforeinstallprompt", h);
   }, [setNote]);
-  useEffect(() => { meta<number>("copia").then((t) => setNeedsCopy(Date.now() - (t ?? 0) > 14 * 86_400_000), () => {}); meta<string[]>("rechazos").then((v) => setAvoid(new Set(v)), () => {}); }, []);
+  useEffect(() => { meta<number>("copia").then((t) => setNeedsCopy(Date.now() - (t ?? 0) > 14 * 86_400_000), () => {}); meta<string[]>("rechazos").then((v) => setAvoid(new Set(v)), () => {}); meta<string>("estilo").then((v) => { if (isStyle(v)) setStyle(v); }, () => {}); }, []);
   useEffect(() => iniciarNube(refresh), [refresh]);
   useEffect(() => { limpiarOriginales().catch(() => {}); }, []);
   useEffect(() => { if (!noteState) return; const t = setTimeout(() => setNoteState(null), noteState.undo ? 8000 : 4000); return () => clearTimeout(t); }, [noteState]);
@@ -122,6 +125,7 @@ export default function Home() {
       await refresh(); setNote("Fotos originales recuperadas");
     } : undefined);
   }
+  function chooseStyle(s: Style) { setStyle(s); setMeta({ estilo: s }).catch(() => setNote("No se pudo recordar tu estilo en este equipo.")); }
   async function storeAvoid(v: ReadonlySet<string>) { setAvoid(v); await setMeta({ rechazos: [...v] }); }
   async function reject(base: string) {
     const before = avoid;
@@ -208,7 +212,7 @@ export default function Home() {
       </nav>
 
       {items === null ? <p className="text-suave">Abriendo tu closet…</p> : tab === "sugerencias" ? (
-        <Suggestions items={items} pinned={pinned} avoid={avoid} onReject={reject} onForgive={() => storeAvoid(new Set())} onUnpin={() => setPinned(null)} onWear={wear} onTry={setTrying} onSave={(x) => saveOutfit(x.map((i) => i.id))} />
+        <Suggestions items={items} pinned={pinned} avoid={avoid} look={look} onStyle={chooseStyle} onReject={reject} onForgive={() => storeAvoid(new Set())} onUnpin={() => setPinned(null)} onWear={wear} onTry={setTrying} onSave={(x) => saveOutfit(x.map((i) => i.id))} />
       ) : tab === "resumen" ? (
         <Summary items={items} onOpen={setEditing} onCombine={combine} />
       ) : tab === "outfits" ? (
@@ -297,7 +301,7 @@ export default function Home() {
       {editing && <ItemForm item={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSave={save} onDelete={(id) => del(id)} onWash={wash}
         onMany={(f) => { setEditing(null); setMany(f); }} onCombine={combine} />}
       {many && <BulkForm files={many} onClose={() => setMany(null)} onSave={saveMany} />}
-      {(trying ?? (wantsAvatar && items ? [] : null)) && <AvatarView items={trying ?? []} closet={items ?? []} avoid={avoid} onClose={() => { setTrying(null); if (location.hash === "#avatar") location.hash = ""; }} onSave={(x) => saveOutfit(x.map((i) => i.id))} />}
+      {(trying ?? (wantsAvatar && items ? [] : null)) && <AvatarView items={trying ?? []} closet={items ?? []} avoid={avoid} look={look} onClose={() => { setTrying(null); if (location.hash === "#avatar") location.hash = ""; terminarAjustes().then(refresh, () => setNote("No se pudo guardar el ajuste de la prenda.")); }} onSave={(x) => saveOutfit(x.map((i) => i.id))} />}
       {changing && <Cloud change onClose={() => setChanging(false)} onDone={() => { setChanging(false); setNote("Clave cambiada. Anótala"); }} />}
       {(connecting || wantsCloud) && <Cloud onClose={() => { setConnecting(false); setLinked(false); }} onDone={(ok) => { setConnecting(false); setLinked(false); refresh(); setNote(ok ? "Listo: tu ropa se guarda en la nube" : "Clave correcta, pero falta subir tu ropa"); }} />}
       {building && items && <Builder items={items} outfit={building === "new" ? undefined : building} onClose={() => setBuilding(null)} onSave={async (ids, n) => { await saveOutfit(ids, n, building === "new" ? undefined : building); setBuilding(null); }} />}

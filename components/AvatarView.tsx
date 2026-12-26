@@ -3,7 +3,8 @@ import { Camera, ChevronLeft, ChevronRight, CloudSun, Download, RotateCw, Save, 
 import { useEffect, useRef, useState } from "react";
 import { AVATAR, dibujar, LUGARES, PANZA, SIN_AJUSTE, ubicarCabeza, type Ajuste, type Avatar, type Capa, type Recorte } from "@/lib/avatar";
 import { cutout, portrait, processPhoto } from "@/lib/photo";
-import { guardarAjustes, guardarAvatar, leerAjustes, leerAvatar, oirAvatar } from "@/lib/store";
+import { guardarAjuste, guardarAvatar, leerAjustes, leerAvatar, oirAvatar } from "@/lib/store";
+import type { Look } from "@/lib/style";
 import { suggest } from "@/lib/suggest";
 import type { Item } from "@/lib/types";
 import { savedDay } from "@/lib/weather";
@@ -21,10 +22,10 @@ async function localFace() {
   } catch { return null; }
 }
 
-interface Props { items: Item[]; closet: Item[]; avoid: ReadonlySet<string>; onClose: () => void; onSave: (items: Item[]) => Promise<void> }
+interface Props { items: Item[]; closet: Item[]; avoid: ReadonlySet<string>; look: Look; onClose: () => void; onSave: (items: Item[]) => Promise<void> }
 
 /** Probador: muestra la ropa en un muñeco con las medidas y la cara de la persona, y permite cambiarla ahí mismo. */
-export default function AvatarView({ items, closet, avoid, onClose, onSave }: Props) {
+export default function AvatarView({ items, closet, avoid, look, onClose, onSave }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [avatar, setAvatar] = useState<Avatar | null>(null);
   const [layers, setLayers] = useState<{ id: string; tipo: Capa["tipo"]; r: Recorte }[] | null>(null);
@@ -53,13 +54,14 @@ export default function AvatarView({ items, closet, avoid, onClose, onSave }: Pr
       if (!a.cara) { const c = await localFace(); if (c) { a = { ...a, ...c }; guardarAvatar(a).catch(() => {}); } else setPanel("avatar"); }
       setAvatar(a);
     })();
-    leerAjustes().then((a) => { if (a) setFits(a); }, () => {});
   }, []);
+  // También cuando llega un cambio de otro equipo.
+  useEffect(() => { leerAjustes().then(setFits, () => {}); }, [closet]);
   useEffect(() => {
     let alive = true;
     (async () => {
       const v = [];
-      for (const i of closet.filter((x) => key.split(",").includes(x.id))) { const r = await cutout(i.photo); if (r) v.push({ id: i.id, tipo: i.category, r }); }
+      for (const i of closet.filter((x) => key.split(",").includes(x.id))) { const r = await cutout(i.photo, i.id); if (r) v.push({ id: i.id, tipo: i.category, r }); }
       if (alive) { setLayers(v); setReady(key); }
     })();
     return () => { alive = false; };
@@ -74,8 +76,8 @@ export default function AvatarView({ items, closet, avoid, onClose, onSave }: Pr
   function change(v: Partial<Avatar>) { if (!avatar) return; const a = { ...avatar, ...v }; setAvatar(a); guardarAvatar(a).catch(() => setError("No se pudo guardar el avatar en este equipo.")); }
   function refit(v: Partial<Ajuste> | null) {
     if (!current) return;
-    const f = { ...fits }; if (v) f[current.id] = { ...fit, ...v }; else delete f[current.id];
-    setFits(f); guardarAjustes(f).catch(() => setError("No se pudo guardar el ajuste en este equipo."));
+    const f = { ...fits }, n = v && { ...fit, ...v }; if (n) f[current.id] = n; else delete f[current.id];
+    setFits(f); guardarAjuste(current.id, n);
   }
   /** Pasa a la prenda siguiente o anterior de ese lugar; entre la última y la primera queda "Nada". */
   function step(n: number, d: number) {
@@ -84,11 +86,11 @@ export default function AvatarView({ items, closet, avoid, onClose, onSave }: Pr
   }
   /** Lo viste con una sugerencia para el clima de hoy; cada toque muestra otra. */
   function dress() {
-    const day = savedDay(0)?.day, { suggestions: s, missing } = suggest(closet, day ?? { min: 12, max: 20, rain: 10 }, "Casual", Date.now(), 12, undefined, avoid);
+    const day = savedDay(0)?.day, { suggestions: s, missing } = suggest(closet, day ?? { min: 12, max: 20, rain: 10 }, "Casual", Date.now(), 12, undefined, avoid, look);
     if (!s.length) return setTip(missing.length ? `Para vestirte, agrega ${missing.join(", ")}.` : "No hay más combinaciones para hoy.");
     const pick = s[turn % s.length];
     setChosen(LUGARES.map((l) => pick.items.find((i) => l.tipos.includes(i.category))?.id ?? null)); setTurn(turn + 1); setSaved("");
-    setTip(`${day ? `Hoy, ${day.min}° a ${day.max}°` : "Clima templado (sin pronóstico guardado)"}: ${pick.reasons[0] ?? "buena combinación"}.`);
+    setTip(`${day ? `Hoy, ${day.min}° a ${day.max}°` : "Clima templado (sin pronóstico guardado)"}: ${pick.reasons[0] ?? "buena combinación"}.${pick.tip ? ` ${pick.tip}` : ""}`);
   }
   async function choose(f?: File) {
     if (!f) return;

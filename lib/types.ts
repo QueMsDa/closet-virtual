@@ -29,6 +29,8 @@ export interface Item {
   /** Fechas de cada uso. */
   usos?: number[];
   createdAt: number;
+  /** Corrección a mano para el avatar; viaja con la prenda a los demás equipos. */
+  ajuste?: { ancho: number; largo: number; y: number; giro?: number } | null;
 }
 
 export interface Outfit {

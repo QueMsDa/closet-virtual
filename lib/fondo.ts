@@ -77,3 +77,28 @@ export function dropSpecks(mask: Float32Array, w: number) {
   const min = size.reduce((a, b) => Math.max(a, b), 0) * 0.08;
   for (let i = 0; i < mask.length; i++) if (size[zone[i]] < min) mask[i] = 0;
 }
+
+/**
+ * Reflejos del fondo que quedan cerca del borde, entre pliegues (el morado de una alfombra en un puño): no se recortan,
+ * se pintan del tono de la prenda con su misma luz. Un color que la prenda tiene de verdad no se toca. Cambia `px`.
+ */
+export function despill(px: Uint8ClampedArray, mask: Float32Array, w: number, h: number) {
+  const bin = (i: number) => ((px[i * 4] >> 5) << 6) | ((px[i * 4 + 1] >> 5) << 3) | (px[i * 4 + 2] >> 5), near = Math.round(Math.max(w, h) * 0.07);
+  const dist = new Uint8Array(w * h).fill(255), inside = new Float32Array(512); let ring: number[] = [];
+  for (let i = 0; i < mask.length; i++) { const x = i % w; if (mask[i] >= 0.1 && (x === 0 || x === w - 1 || i < w || i >= mask.length - w || mask[i - 1] < 0.1 || mask[i + 1] < 0.1 || mask[i - w] < 0.1 || mask[i + w] < 0.1)) { dist[i] = 0; ring.push(i); } }
+  for (let d = 1; d <= near && ring.length; d++) {
+    const next: number[] = [];
+    for (const i of ring) for (const j of [i % w ? i - 1 : -1, i % w < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < mask.length && mask[j] >= 0.1 && dist[j] === 255) { dist[j] = d; next.push(j); }
+    ring = next;
+  }
+  const sum = [0, 0, 0]; let n = 0;
+  for (let i = 0; i < mask.length; i++) if (mask[i] > 0.9 && dist[i] === 255) { inside[bin(i)]++; n++; for (let c = 0; c < 3; c++) sum[c] += px[i * 4 + c]; }
+  if (n < 500) return;
+  const m = sum.map((v) => v / n), light = (m[0] + m[1] + m[2]) / 3 || 1;
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] < 0.1 || dist[i] === 255 || inside[bin(i)] > n * 0.002) continue;
+    const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2], l = (r + g + b) / 3, k = l / light;
+    const off = Math.hypot(r - g - (m[0] - m[1]) * k, b - g - (m[2] - m[1]) * k), t = Math.min(1, Math.max(0, (off - 16) / 16));
+    if (t) for (let c = 0; c < 3; c++) px[i * 4 + c] += (m[c] * k - px[i * 4 + c]) * t;
+  }
+}
